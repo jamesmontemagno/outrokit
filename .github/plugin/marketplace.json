@@ -6,5 +6,18 @@
   "metadata": {
     "description": "Agent tools and skills for preparing podcast and video episodes with OutroKit."
   },
-  "plugins": []
+  "plugins": [
+    {
+      "name": "outrokit",
+      "description": "Use OutroKit's MCP tools and skills to prepare podcast and video episodes.",
+      "version": "2.1.0",
+      "source": {
+        "source": "github",
+        "repo": "jamesmontemagno/outrokit",
+        "path": ".",
+        "ref": "v2.1.0",
+        "sha": "5da24b0f33ba5ed8fd9bfc0d6f2096b156a5e78b"
+      }
+    }
+  ]
 }
