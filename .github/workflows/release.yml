@@ -95,10 +95,19 @@ jobs:
       - name: Wait for the stable tool on NuGet.org
         env:
           VERSION: ${{ needs.release.outputs.version }}
+        # nuget.org usually takes 5-15 minutes to index a new version; poll for up to 30.
         run: |
-          curl --fail --silent --show-error --retry 9 --retry-all-errors --retry-delay 10 \
-            --max-time 20 --output /dev/null \
-            "https://api.nuget.org/v3-flatcontainer/outrokit/$VERSION/outrokit.nuspec"
+          url="https://api.nuget.org/v3-flatcontainer/outrokit/$VERSION/outrokit.nuspec"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 20 --output /dev/null "$url"; then
+              echo "OutroKit $VERSION is available on NuGet.org."
+              exit 0
+            fi
+            echo "Waiting for OutroKit $VERSION on NuGet.org (attempt $attempt/60)..."
+            sleep 30
+          done
+          echo "OutroKit $VERSION did not appear on NuGet.org within 30 minutes." >&2
+          exit 1
 
   mcp-registry:
     needs: [release, agent-package-ready]
