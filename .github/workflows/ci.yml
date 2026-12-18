@@ -51,8 +51,6 @@ jobs:
             os: windows-latest
           - name: macOS Apple silicon
             os: macos-latest
-          - name: macOS Intel
-            os: macos-15-intel
 
     env:
       # Without an ffmpeg that can burn captions those tests fail here, where locally they are skipped.
