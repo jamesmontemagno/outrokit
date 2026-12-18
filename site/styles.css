@@ -1134,6 +1134,145 @@ figcaption {
   font-weight: 600;
 }
 
+/* Agents guide */
+.agents__front {
+  padding-block: clamp(2rem, 5vw, 4rem);
+}
+
+.agents__inlay {
+  --focus: var(--ink);
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: clamp(1.75rem, 5vw, 4.5rem);
+  max-width: min(calc(100% - 2 * var(--gutter)), 73.75rem);
+  background: var(--card);
+  padding: clamp(1.5rem, 5vw, 4.5rem);
+}
+
+.agents h1 {
+  max-width: 13ch;
+  margin-bottom: 0.6em;
+  font-size: clamp(2.6rem, 6vw, 5.4rem);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.agents__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem 1.4rem;
+  margin-top: 1.5rem;
+}
+
+.agents__sample {
+  align-self: end;
+  background: var(--yellow);
+  padding: clamp(1.15rem, 3vw, 2rem);
+}
+
+.agents__sample h2 {
+  font-size: 1.05rem;
+  border-bottom: 1px solid var(--ink);
+  padding-bottom: 0.65rem;
+}
+
+.agents__sample blockquote {
+  margin: 0.85rem 0;
+  font-size: clamp(1.15rem, 1.8vw, 1.45rem);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.agents__sample p {
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.agents__guide {
+  background: var(--card);
+  padding-block: clamp(2rem, 6vw, 5rem);
+}
+
+.agents__layout {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+  gap: clamp(1.75rem, 6vw, 5rem);
+}
+
+.agents__index {
+  align-self: start;
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.85rem;
+  border-top: 2px solid var(--blue);
+  font-weight: 650;
+}
+
+.agents__body {
+  min-width: 0;
+  max-width: 72ch;
+}
+
+.agents__body section + section {
+  margin-top: 3rem;
+}
+
+.agents__body h2 {
+  border-top: 2px solid var(--blue);
+  padding-top: 0.65rem;
+  font-size: clamp(1.7rem, 4vw, 2.6rem);
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+}
+
+.agents__body h3 {
+  margin-top: 1.25rem;
+}
+
+.agents__body p {
+  margin-block: 0.65rem;
+}
+
+.agents__body :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+.agents__note {
+  color: var(--ink-soft);
+}
+
+.agents__tracks {
+  margin-block: 1.2rem;
+}
+
+.agents__tracks div {
+  padding-block: 0.7rem;
+  border-top: 1px solid var(--rule);
+}
+
+.agents__tracks dt {
+  font-weight: 750;
+}
+
+.agents__tracks dd {
+  margin: 0.2rem 0 0;
+}
+
+@media (max-width: 48rem) {
+  .agents__inlay,
+  .agents__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agents__index {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 1rem;
+  }
+}
+
 .notes__block {
   margin-top: clamp(2.25rem, 5vw, 3.75rem);
   scroll-margin-top: 1rem;

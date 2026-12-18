@@ -13,10 +13,10 @@ Requirements:
 - If the target tag already exists locally or remotely, stop and report it.
 
 Workflow:
-1. Validate input format is semver (`X.Y.Z` with optional prerelease/build metadata).
+1. Validate input format is a NuGet release version (`X.Y.Z` with optional prerelease suffix, without build metadata).
 2. Check git status and branch; require `main` unless explicitly told otherwise.
 3. In `src/Console/UI/WhatsNew.cs`, if the first entry of `WhatsNew.Releases` has `Version: null`, set it to the release version (without `v`) so the What's New screen names the release. Check the commits since the previous tag and add any user-facing change that is missing from that entry.
-4. If there are relevant uncommitted changes for the release, commit them with a clear message. If no changes, do not create an empty commit.
+4. Run `python3 .github/scripts/agent-release.py stamp <version>` (or `python` on Windows), then run the same script with `check <version>`. Commit the updated package and agent manifest versions with the release notes. Do not tag a commit whose agent manifests point to a different package version.
 5. Push `main` to `origin`.
 6. Create an annotated tag `v<version>` with message `Release v<version>`.
 7. Push the tag to `origin`.
@@ -28,6 +28,6 @@ Output format:
 - `Commit:` the commit SHA tagged.
 - `Actions:` bullet list of commands executed.
 - `Result:` success/failure with a short reason.
-- `Next:` if successful, include one line about checking GitHub Actions run status.
+- `Next:` if successful, include one line about checking GitHub Actions. For a stable release, also check the official MCP Registry entry and merge the marketplace update PR after NuGet publication.
 
 If any step fails, stop immediately, report the failing command and stderr, and suggest the safest recovery step.

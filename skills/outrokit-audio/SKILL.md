@@ -5,6 +5,11 @@ description: Use when an agent needs OutroKit to extract a video's original audi
 
 # Extract and replace video audio through OutroKit
 
+If the MCP tools are available, use `outrokit_audio_extract` or
+`outrokit_audio_replace`. Pass the video as `input`, the replacement file
+as `audio`, and a new path as `output`. Read the JSON result to verify the
+saved path; MCP does not overwrite files.
+
 Use the .NET 10+ tool as `outrokit` or `dnx OutroKit`. These commands use local
 ffmpeg, not Copilot or AI, and never open interactive menus.
 Run `outrokit audio --help` for the installed command contract.

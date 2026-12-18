@@ -5,6 +5,12 @@ description: Use when an agent needs OutroKit to generate or review YouTube chap
 
 # Generate accurate YouTube chapters through the CLI
 
+With OutroKit MCP connected, call `outrokit_metadata` with the timed
+transcript as `input` and `artifacts` set to `["Chapters"]`. It uses GitHub
+Copilot for generation just like the CLI; confirm the user wants to send
+the transcript before making the call. Review the returned chapters against
+the real timing before publishing.
+
 Use real transcript timecodes, not a prose summary with guessed timestamps.
 Invoke the .NET 10+ tool as `outrokit` or `dnx OutroKit`; AI generation uses the
 installed GitHub Copilot CLI. Run `outrokit metadata --help` for available flags.

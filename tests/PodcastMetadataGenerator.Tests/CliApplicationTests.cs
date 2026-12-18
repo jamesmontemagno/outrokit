@@ -1,5 +1,10 @@
+using System.IO.Pipes;
 using System.Text.Json;
 using Microsoft.Copilot;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using PodcastMetadataGenerator.Console.Agent;
 using PodcastMetadataGenerator.Console.Cli;
 using PodcastMetadataGenerator.Core.Models;
 using PodcastMetadataGenerator.Core.Services;
@@ -319,6 +324,69 @@ public sealed class CliApplicationTests : IDisposable
         var request = result.Json.GetProperty("error").GetProperty("details");
         Assert.Equal(64, request.GetProperty("id").GetString()!.Length);
         Assert.Contains("/requested/file", request.GetProperty("description").GetString());
+    }
+
+    [Theory]
+    [InlineData("accept", true)]
+    [InlineData("decline", false)]
+    [InlineData("cancel", null)]
+    [InlineData(null, null)]
+    public async Task Mcp_forwards_the_clients_permission_decision_without_accepting_tool_arguments(string? action, bool? expected)
+    {
+        var input = Write("input.txt", "An episode.");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = lifetime.Token;
+        var name = $"outrokit-mcp-{Guid.NewGuid():N}";
+        await using var serverPipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await using var clientPipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await Task.WhenAll(serverPipe.WaitForConnectionAsync(token), clientPipe.ConnectAsync(token));
+
+        bool? decision = null;
+        var app = new CliApplication((_, permissions) => new FakeGenerator
+        {
+            Permission = async () => (decision = await permissions(
+                new PermissionRequestRead { Path = "/requested/file", Intention = "Read input" },
+                new PermissionInvocation { SessionId = "session-one" })).Value
+        });
+        await using var server = new OutroKitMcpServer(app).Create(new StreamServerTransport(serverPipe, serverPipe, name));
+        var running = server.RunAsync(token);
+        string? message = null;
+        var options = new McpClientOptions();
+        if (action is not null)
+        {
+            options.Capabilities = new() { Elicitation = new() { Form = new() } };
+            options.Handlers = new()
+            {
+                ElicitationHandler = (request, _) =>
+                {
+                    message = request?.Message;
+                    return ValueTask.FromResult(new ElicitResult { Action = action, Content = new Dictionary<string, JsonElement>() });
+                }
+            };
+        }
+
+        await using (var client = await McpClient.CreateAsync(new StreamClientTransport(clientPipe, clientPipe),
+            options, cancellationToken: token))
+        {
+            var response = await client.CallToolAsync("outrokit_metadata",
+                new Dictionary<string, object?> { ["input"] = input, ["artifacts"] = new[] { "Titles" }, ["approvePermission"] = true },
+                cancellationToken: token);
+            Assert.Equal(expected, decision);
+            if (action is not null)
+                Assert.Contains("/requested/file", message);
+            if (expected is null)
+            {
+                Assert.True(response.IsError);
+                Assert.Equal("permission_required", response.StructuredContent!.Value.GetProperty("error").GetProperty("code").GetString());
+            }
+            else
+            {
+                Assert.NotEqual(true, response.IsError);
+            }
+        }
+        await clientPipe.DisposeAsync();
+        await running.WaitAsync(token);
     }
 
     [Fact]

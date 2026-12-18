@@ -1,0 +1,10 @@
+{
+  "name": "outrokit",
+  "owner": {
+    "name": "James Montemagno"
+  },
+  "metadata": {
+    "description": "Agent tools and skills for preparing podcast and video episodes with OutroKit."
+  },
+  "plugins": []
+}
