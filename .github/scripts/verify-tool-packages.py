@@ -2,11 +2,13 @@
 
 import json
 import os
+import queue
+import signal
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from threading import Thread
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -42,6 +44,20 @@ def check_package(feed, version, package_id, command, legacy):
     print(f"Verified package identity, command and skills for {package_id} {version}.")
 
 
+def kill_tree(process):
+    """Stop the launcher and the OutroKit child it started, so a stalled child cannot keep stdout open."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait(timeout=10)
+
+
 def smoke_launcher(feed, version):
     launch = json.loads(Path("mcp.json").read_text(encoding="utf-8"))["mcpServers"]["outrokit"]
     args = launch["args"]
@@ -53,13 +69,20 @@ def smoke_launcher(feed, version):
         with subprocess.Popen(
             [launch["command"], *args[:2], "--source", str(feed), *args[2:]],
             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
-        ) as process, ThreadPoolExecutor(max_workers=1) as read:
+            start_new_session=os.name != "nt",
+        ) as process:
+            lines = queue.Queue()
+            Thread(target=lambda: [lines.put(line) for line in process.stdout], daemon=True).start()
+
             def send(message):
                 process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
                 process.stdin.flush()
 
             def receive(expected_id):
-                line = read.submit(process.stdout.readline).result(timeout=60)
+                try:
+                    line = lines.get(timeout=60)
+                except queue.Empty:
+                    raise RuntimeError(f"No response {expected_id} from the packaged server within 60 seconds.") from None
                 response = json.loads(line)
                 if response.get("id") != expected_id or "error" in response:
                     raise RuntimeError(f"Unexpected protocol response: {line}")
@@ -81,8 +104,7 @@ def smoke_launcher(feed, version):
                 if process.wait(timeout=10) != 0:
                     raise RuntimeError(f"Server exited with {process.returncode}")
             finally:
-                if process.poll() is None:
-                    process.kill()
+                kill_tree(process)
     print(f"Verified the pinned OutroKit {version} MCP package launcher.")
 
 
