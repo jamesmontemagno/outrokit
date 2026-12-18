@@ -13,6 +13,8 @@ env:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.VERSION }}
 
     permissions:
       contents: write
@@ -33,10 +35,10 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "Releasing version: $VERSION"
 
-      - name: Sync project PackageVersion
-        run: |
-          sed -i -E "s|<PackageVersion>[^<]+</PackageVersion>|<PackageVersion>${{ steps.version.outputs.VERSION }}</PackageVersion>|" src/Console/PodcastMetadataGenerator.Console.csproj
-          echo "Updated PackageVersion in csproj to ${{ steps.version.outputs.VERSION }}"
+      - name: Check tagged package and agent versions
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: python3 .github/scripts/agent-release.py check "$VERSION"
 
       - name: Restore dependencies
         run: dotnet restore PodcastMetadataGenerator.sln
@@ -83,3 +85,87 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}
+
+  agent-package-ready:
+    needs: release
+    if: ${{ !contains(needs.release.outputs.version, '-') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Wait for the stable tool on NuGet.org
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          curl --fail --silent --show-error --retry 9 --retry-all-errors --retry-delay 10 \
+            --max-time 20 --output /dev/null \
+            "https://api.nuget.org/v3-flatcontainer/outrokit/$VERSION/outrokit.nuspec"
+
+  mcp-registry:
+    needs: [release, agent-package-ready]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Publish and verify the official MCP Registry entry
+        run: |
+          server=src/Console/.mcp/server.json
+          endpoint="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.jamesmontemagno%2Foutrokit/versions/$VERSION"
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          status="$(curl --silent --show-error --max-time 30 --output "$response" --write-out '%{http_code}' "$endpoint")"
+          case "$status" in
+            200) echo "This Registry version already exists; verifying it." ;;
+            404)
+              archive="$RUNNER_TEMP/mcp-publisher_linux_amd64.tar.gz"
+              curl --fail --location --silent --show-error --max-time 60 --output "$archive" \
+                'https://github.com/modelcontextprotocol/registry/releases/download/v1.8.37/mcp-publisher_linux_amd64.tar.gz'
+              echo "b02fb3df0a3ae35a1ebcf66cf64f367890360ac7a143c8a2a597f541586be4e4  $archive" | sha256sum --check
+              tar -xzf "$archive" -C "$RUNNER_TEMP" mcp-publisher
+              "$RUNNER_TEMP/mcp-publisher" login github-oidc
+              "$RUNNER_TEMP/mcp-publisher" publish "$server"
+              curl --fail --silent --show-error --max-time 20 --retry 5 --retry-all-errors --retry-delay 3 \
+                --output "$response" "$endpoint"
+              ;;
+            *) echo "Unexpected MCP Registry HTTP status: $status" >&2; exit 1 ;;
+          esac
+          jq --exit-status --slurpfile expected "$server" '
+            .server.name == $expected[0].name and .server.version == $expected[0].version and
+            (.server.packages | length) == 1 and
+            (.server.packages[0] | .identifier == "OutroKit" and .registryType == "nuget" and
+              .version == $expected[0].version and .transport.type == "stdio" and
+              .packageArguments[0].type == "positional" and .packageArguments[0].value == "mcp")
+          ' "$response"
+
+  agent-marketplace:
+    needs: [release, agent-package-ready]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Pin the plugin to the published release
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: python3 .github/scripts/agent-release.py promote "$VERSION" "$GITHUB_REF_NAME" "$(git rev-parse "$GITHUB_SHA^{commit}")"
+
+      - name: Open marketplace update PR
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: agent-marketplace/${{ needs.release.outputs.version }}
+          delete-branch: true
+          commit-message: "Update OutroKit marketplace to ${{ needs.release.outputs.version }}"
+          title: "Update OutroKit marketplace to ${{ needs.release.outputs.version }}"
+          body: "Pin the agent plugin to the release matching the stable OutroKit package already available on NuGet.org."
+          add-paths: .github/plugin/marketplace.json

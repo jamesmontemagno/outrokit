@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.jamesmontemagno/outrokit",
+  "title": "OutroKit",
+  "description": "Transcribe episodes, write metadata and chapters, and prepare captions and audio.",
+  "websiteUrl": "https://outrokit.com/agents.html",
+  "version": "2.1.0",
+  "packages": [
+    {
+      "registryType": "nuget",
+      "identifier": "OutroKit",
+      "version": "2.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/jamesmontemagno/outrokit",
+    "source": "github"
+  }
+}

@@ -45,7 +45,8 @@ public class WhisperModelService
         var modelPath = GetModelPath(model.Id);
         if (!File.Exists(modelPath))
         {
-            var temporaryPath = modelPath + ".download";
+            // Unique per download so concurrent requests for the same model never share or delete each other's file.
+            var temporaryPath = $"{modelPath}.{Guid.NewGuid():N}.download";
             Exception? downloadException = null;
             try
             {
@@ -73,7 +74,14 @@ public class WhisperModelService
                     await fileStream.FlushAsync(cancellationToken);
                 }
 
-                File.Move(temporaryPath, modelPath, overwrite: true);
+                try
+                {
+                    File.Move(temporaryPath, modelPath, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(modelPath))
+                {
+                    // Another download of this model finished first; keep it and discard this copy.
+                }
             }
             catch (Exception ex)
             {

@@ -24,7 +24,12 @@ public static class WhatsNew
 {
     public static IReadOnlyList<WhatsNewRelease> Releases { get; } =
     [
-        new(Version: null,
+        new(Version: "2.1.0",
+        [
+            new("🔌", "Use OutroKit from your agent",
+                "Connect your agent to transcribe an episode, prepare captions, or generate titles and YouTube chapters. Find setup steps in the Agents guide at outrokit.com, or start the server with 'outrokit mcp'.")
+        ]),
+        new(Version: "2.0.1",
         [
             new("🔌", "Works with the latest Copilot CLI",
                 "OutroKit now runs on the Microsoft Copilot SDK 2.0, so it connects to current Copilot CLI releases again instead of failing with a protocol version error. If your Copilot CLI is too old, OutroKit now tells you to run 'copilot update'.")

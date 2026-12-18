@@ -90,6 +90,10 @@ Releases publish through nuget.org [Trusted Publishing](https://learn.microsoft.
 
 When the old package is no longer needed, deprecate it on nuget.org with `OutroKit` as the alternate package, and remove it from the push step in `.github/workflows/release.yml`.
 
+Before tagging a release, run `python3 .github/scripts/agent-release.py stamp <version>` and commit the project and agent manifest changes with the release notes. The workflow rejects tags whose checked-in project, plugin launcher, or registry manifest disagrees with that version. This keeps the tag itself installable as a version-pinned plugin.
+
+After a stable package is available on NuGet.org, the release workflow publishes `io.github.jamesmontemagno/outrokit` to the official MCP Registry through GitHub OIDC and opens a marketplace pin update PR. The initial marketplace stays empty until that first PR is merged; later releases keep serving the previous plugin until its replacement is available. The repository must allow GitHub Actions to create pull requests, and its GitHub OIDC identity must be authorized for the Registry namespace. Check the versioned entry and merge the marketplace PR, then smoke the install commands in the Agents guide. Re-run a failed downstream job rather than publishing a new package version to work around an indexing or authorization failure.
+
 ### Bundled Agent Skills
 
 Consumer-facing skills live in `skills/<skill-name>/SKILL.md`. Each document uses

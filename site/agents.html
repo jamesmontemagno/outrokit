@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up OutroKit for agents</title>
+  <meta name="description" content="Connect VS Code, GitHub Copilot CLI, or another MCP client to OutroKit to transcribe recordings, prepare captions, and generate episode metadata.">
+  <link rel="canonical" href="https://outrokit.com/agents.html">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="index.html">OutroKit</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="index.html#side-a">Install</a></li>
+        <li><a href="index.html#side-b">Use</a></li>
+        <li><a href="agents.html" aria-current="page">Agents</a></li>
+        <li><a href="https://github.com/jamesmontemagno/outrokit">GitHub</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main" class="agents">
+    <header class="agents__front">
+      <div class="wrap agents__inlay">
+        <div>
+          <h1>Put your agent on the episode.</h1>
+          <p>Give it a recording or transcript on your computer. It can turn it into captions, titles, show notes, and YouTube chapters without driving the terminal menus.</p>
+          <div class="agents__actions">
+            <a class="btn" href="vscode://chat-plugin/install?source=jamesmontemagno%2Foutrokit&amp;plugin=outrokit">Install in VS Code</a>
+            <a href="#setup">See all setup options</a>
+          </div>
+        </div>
+        <div class="agents__sample">
+          <h2>Start with one prompt</h2>
+          <blockquote>&ldquo;Check <code>episode.srt</code> for captions that go by too fast. Write safe fixes to <code>episode-fixed.srt</code> and tell me what still needs review.&rdquo;</blockquote>
+          <p>OutroKit leaves the original alone and reports any remaining issues.</p>
+        </div>
+      </div>
+    </header>
+
+    <div class="agents__guide">
+      <div class="wrap agents__layout">
+        <nav class="agents__index" aria-label="On this page">
+          <a href="#setup">Install the plugin</a>
+          <a href="#verify">Verify and try it</a>
+          <a href="#manual">Manual MCP setup</a>
+          <a href="#permissions">Files and approvals</a>
+          <a href="#troubleshooting">Troubleshooting</a>
+        </nav>
+
+        <div class="agents__body">
+          <section aria-labelledby="setup">
+            <h2 id="setup">Install the plugin</h2>
+            <p>You need the <a href="index.html#a2">.NET 10 SDK or later</a> and an agent that can run tools locally. The plugin gives you the MCP connection and four workflow skills together. You don't need a separate OutroKit install or a pairing step.</p>
+            <h3>VS Code</h3>
+            <p>Use <a href="vscode://chat-plugin/install?source=jamesmontemagno%2Foutrokit&amp;plugin=outrokit">Install in VS Code</a> and confirm the marketplace and plugin. Or open <strong>Agent Customizations</strong>, add the <code>jamesmontemagno/outrokit</code> marketplace, then find and install <code>outrokit</code>.</p>
+            <h3>GitHub Copilot CLI</h3>
+            <p>Run these commands in your terminal, then start a fresh agent session:</p>
+            <div class="cmd"><pre><code>copilot plugin marketplace add jamesmontemagno/outrokit</code></pre></div>
+            <div class="cmd"><pre><code>copilot plugin install outrokit@outrokit</code></pre></div>
+            <p class="agents__note">The marketplace entry is available after the first stable release with MCP. Already installed the tool? See <a href="#manual">manual MCP setup</a>.</p>
+          </section>
+
+          <section aria-labelledby="verify">
+            <h2 id="verify">Verify and try it</h2>
+            <p>Ask <strong>&ldquo;Use OutroKit to list Whisper models. Don't download anything.&rdquo;</strong> The list works without FFmpeg, a Whisper model, or a Copilot login for OutroKit. When that works, try one of these with a real file path:</p>
+            <dl class="agents__tracks">
+              <div><dt>Transcribe a recording</dt><dd>&ldquo;Transcribe my interview to a new SRT. If a Whisper model is missing, show me the options before downloading one.&rdquo;</dd></div>
+              <div><dt>Write YouTube chapters</dt><dd>&ldquo;Make chapters from this timed transcript. Use real timestamps and show me the chapter block before I publish.&rdquo;</dd></div>
+              <div><dt>Replace a video's audio</dt><dd>&ldquo;Replace this video's audio with the mastered WAV. Save a separate MP4 and leave the original alone.&rdquo;</dd></div>
+            </dl>
+            <p>Transcription needs a local Whisper model and <a href="index.html#a5">FFmpeg</a>. Audio extraction and replacement need FFmpeg; burning captions also needs an FFmpeg build with libass. Metadata needs the <a href="index.html#a3">GitHub Copilot CLI installed and signed in</a>. Subtitle conversion, caption checks, and safe SRT fixes don't need Copilot or FFmpeg.</p>
+          </section>
+
+          <section aria-labelledby="manual">
+            <h2 id="manual">Manual MCP setup</h2>
+            <p>If your client doesn't support agent plugins, install or update the <a href="https://www.nuget.org/packages/OutroKit">OutroKit .NET tool</a>:</p>
+            <div class="cmd"><pre><code>dotnet tool install -g OutroKit</code></pre></div>
+            <div class="cmd"><pre><code>dotnet tool update -g OutroKit</code></pre></div>
+            <p>Register command <code>outrokit</code> with the single argument <code>mcp</code>, using stdio. This is a VS Code <code>.vscode/mcp.json</code> example; other clients may use <code>mcpServers</code> instead of <code>servers</code>.</p>
+            <div class="cmd"><pre><code>{
+  "servers": {
+    "outrokit": {
+      "type": "stdio",
+      "command": "outrokit",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre></div>
+            <p>Using a client with Registry discovery? Search for <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.jamesmontemagno%2Foutrokit&amp;version=latest"><code>io.github.jamesmontemagno/outrokit</code></a> once the stable server is listed. If you'd rather script the CLI directly, use the <a href="https://github.com/jamesmontemagno/outrokit#agent-cli">noninteractive command reference</a>.</p>
+          </section>
+
+          <section aria-labelledby="permissions">
+            <h2 id="permissions">Files and approvals</h2>
+            <p>The server runs alongside your agent with your account's filesystem access. Use a client you trust and only give it files you want it to work on. A cloud agent can't see a path on your computer unless you make the file available to it.</p>
+            <p>File outputs go to new paths; the MCP tools never replace an existing file. Transcription and media processing happen locally. Choose whether to download a Whisper model, and whether to send transcript content to GitHub Copilot for metadata generation.</p>
+            <p>If GitHub Copilot asks for permission, a client that supports MCP forms can show the request for you to approve or deny. If it can't, OutroKit stops rather than approving on your behalf. Run the CLI yourself to review the request, or use a client that supports those prompts.</p>
+          </section>
+
+          <section aria-labelledby="troubleshooting">
+            <h2 id="troubleshooting">Troubleshooting</h2>
+            <dl class="agents__tracks">
+              <div><dt>The tools don't appear</dt><dd>Confirm the plugin is enabled, start a fresh agent session, and check <code>dotnet --version</code> in the environment that runs the client. If a manual setup can't find <code>outrokit</code>, restart the client after install or point it to the full executable path.</dd></div>
+              <div><dt>OutroKit can't find a file</dt><dd>Use a full path on the machine where the MCP process runs. For outputs, pick a folder that already exists and a filename that doesn't.</dd></div>
+              <div><dt>A caption check found issues</dt><dd>A check or safe fix can finish and still flag timing or readability problems. Review the report before burning or publishing the captions.</dd></div>
+            </dl>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+  <p class="sr-only" role="status" id="copy-status"></p>
+</body>
+</html>

@@ -5,6 +5,14 @@ description: Use when an agent needs to call OutroKit to transcribe media locall
 
 # Prepare readable captions with noninteractive commands
 
+When connected to OutroKit through MCP, use `outrokit_transcribe`,
+`outrokit_srt_convert`, and `outrokit_captions_check`, `outrokit_captions_fix`,
+or `outrokit_captions_burn`. Use `outrokit_models_list` to choose a model
+and ask before calling `outrokit_models_download`. MCP never overwrites
+files. Inspect `structuredContent` (or its JSON text copy): a check or fix
+with `quality_issues` can return a useful report even without an MCP tool
+error. A burn blocked by findings does not create a video.
+
 Use `outrokit` after global installation or `dnx OutroKit`, with .NET 10+.
 Caption checks, fixes, conversion, transcription, and burns do not require
 Copilot authentication. Transcription needs Whisper and ffmpeg; burns need

@@ -102,7 +102,28 @@ dotnet build PodcastMetadataGenerator.sln
 
 - [Using Microsoft Copilot SDK built-in APIs in .NET](docs/copilot-sdk-dotnet-built-in-apis.md)
 
-## Agent skills in the NuGet package
+## Agent integration
+
+<!-- mcp-name: io.github.jamesmontemagno/outrokit -->
+
+Connect an agent to OutroKit to transcribe local recordings, generate titles and
+YouTube chapters, prepare captions, or replace a video's audio. Install the
+plugin from [the Agents guide](https://outrokit.com/agents.html) for the MCP
+tools and workflow skills together. In GitHub Copilot CLI:
+
+```bash
+copilot plugin marketplace add jamesmontemagno/outrokit
+copilot plugin install outrokit@outrokit
+```
+
+The marketplace entry becomes installable when the first MCP-enabled stable
+release is published. With a matching global `OutroKit` installation, any MCP
+client that can launch a local stdio process can use command `outrokit` with
+arguments `["mcp"]`. Use the noninteractive CLI for workflows without an MCP
+client. See the [Agents guide](https://outrokit.com/agents.html) for configuration
+examples, requirements, and approval behavior.
+
+### Agent skills in the NuGet package
 
 OutroKit bundles focused [Agent Skills](https://agentskills.io/) alongside the
 tool, following the [NuGet skill-delivery convention](https://devblogs.microsoft.com/dotnet/delivering-skills-in-nuget-packages/).

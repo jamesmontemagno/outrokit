@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "outrokit": {
+      "type": "stdio",
+      "command": "dotnet",
+      "args": [
+        "dnx",
+        "OutroKit@2.1.0",
+        "--verbosity",
+        "quiet",
+        "--yes",
+        "--",
+        "mcp"
+      ],
+      "env": {
+        "DOTNET_NOLOGO": "1"
+      }
+    }
+  }
+}

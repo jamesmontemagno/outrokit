@@ -51,8 +51,6 @@ jobs:
             os: windows-latest
           - name: macOS Apple silicon
             os: macos-latest
-          - name: macOS Intel
-            os: macos-15-intel
 
     env:
       # Without an ffmpeg that can burn captions those tests fail here, where locally they are skipped.
@@ -127,6 +125,9 @@ jobs:
             nuget-${{ runner.os }}-${{ runner.arch }}-
 
       # Packs OutroKit and the PodcastMetadataGenerator compatibility package, and checks both.
+      - name: Test release version and marketplace pinning
+        run: python3 .github/scripts/test-agent-release.py
+
       - name: Create NuGet packages (Console tool)
         run: .github/scripts/pack-tool.sh ./artifacts
 

@@ -31,10 +31,15 @@ public sealed class CliApplication
 
     public static bool ShouldRun(string[] args) => args.Length > 0 && !File.Exists(args[0]);
 
-    public async Task<int> RunAsync(
-        string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken = default)
+    public Task<int> RunAsync(
+        string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken = default) =>
+        RunAsync(args, output, error, cancellationToken, null);
+
+    internal async Task<int> RunAsync(
+        string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken,
+        Func<CliPermissionRequest, CancellationToken, Task<bool?>>? requestPermission)
     {
-        var root = new RootCommand("OutroKit: noninteractive episode, caption, and audio workflows. Commands return JSON.");
+        var root = new RootCommand("OutroKit: noninteractive episode, caption, and audio workflows. Commands return JSON. Run 'outrokit mcp' to start the stdio MCP server.");
         var settingsPath = new Option<string?>("--settings") { Description = "Settings JSON file to read; never modified.", Recursive = true };
         var ffmpeg = new Option<string?>("--ffmpeg") { Description = "ffmpeg executable path or command.", Recursive = true };
         var overwrite = new Option<bool>("--overwrite") { Description = "Explicitly allow replacing an output, never an input.", Recursive = true };
@@ -161,7 +166,8 @@ public sealed class CliApplication
             };
             try
             {
-                await using var generator = _generatorFactory(settings, gate.DecideAsync);
+                await using var generator = _generatorFactory(settings, (request, invocation) =>
+                    gate.DecideAsync(request, invocation, requestPermission));
                 if (selected.Contains(MetadataArtifact.Titles))
                 {
                     result.Titles = await generator.GenerateTitlesAsync(transcript, settings.TitleStyle,

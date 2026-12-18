@@ -1,6 +1,10 @@
 using PodcastMetadataGenerator.Console.Cli;
+using PodcastMetadataGenerator.Console.Agent;
 using PodcastMetadataGenerator.Console.UI;
 using PodcastMetadataGenerator.Core.Services;
+
+if (args is ["mcp"])
+    return await OutroKitMcpServer.RunAsync();
 
 if (CliApplication.ShouldRun(args))
 {

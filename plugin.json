@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "outrokit",
+  "version": "2.1.0",
+  "description": "Use OutroKit to transcribe recordings, generate episode metadata and chapters, prepare captions, and edit video audio.",
+  "author": {
+    "name": "James Montemagno",
+    "url": "https://github.com/jamesmontemagno"
+  },
+  "homepage": "https://outrokit.com/agents.html",
+  "repository": "https://github.com/jamesmontemagno/outrokit",
+  "license": "MIT",
+  "keywords": [
+    "podcast",
+    "video",
+    "captions",
+    "transcription",
+    "mcp"
+  ]
+}

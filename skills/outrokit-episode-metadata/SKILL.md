@@ -5,6 +5,14 @@ description: Use when an agent needs to call OutroKit to generate podcast or vid
 
 # Generate episode metadata with OutroKit commands
 
+Prefer `outrokit_metadata` when the OutroKit MCP server is connected. Its
+`artifacts` and `lengths` inputs are arrays of the named CLI values below.
+Use `outrokit_transcribe` for local media first. Confirm the user wants to
+send transcript content to GitHub Copilot before calling metadata. If the
+client presents a Copilot permission prompt, leave the decision to the user.
+If MCP returns `permission_required`, do not try to bypass it: use a client
+that supports form elicitation or hand off the CLI command for user review.
+
 Use the app's noninteractive commands, not its terminal menus. This is a .NET
 tool, not a `PackageReference`. Invoke `outrokit` after global installation or
 replace that prefix with `dnx OutroKit`. .NET 10 or later is required.
