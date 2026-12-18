@@ -1,4 +1,4 @@
-using System.IO.Pipes;
+using System.IO.Pipelines;
 using System.Text.Json;
 using Microsoft.Copilot;
 using ModelContextProtocol.Client;
@@ -336,11 +336,8 @@ public sealed class CliApplicationTests : IDisposable
         var input = Write("input.txt", "An episode.");
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = lifetime.Token;
-        var name = $"outrokit-mcp-{Guid.NewGuid():N}";
-        await using var serverPipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        await using var clientPipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        await Task.WhenAll(serverPipe.WaitForConnectionAsync(token), clientPipe.ConnectAsync(token));
+        var toServer = new Pipe();
+        var toClient = new Pipe();
 
         bool? decision = null;
         var app = new CliApplication((_, permissions) => new FakeGenerator
@@ -349,7 +346,7 @@ public sealed class CliApplicationTests : IDisposable
                 new PermissionRequestRead { Path = "/requested/file", Intention = "Read input" },
                 new PermissionInvocation { SessionId = "session-one" })).Value
         });
-        await using var server = new OutroKitMcpServer(app).Create(new StreamServerTransport(serverPipe, serverPipe, name));
+        await using var server = new OutroKitMcpServer(app).Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream(), "outrokit"));
         var running = server.RunAsync(token);
         string? message = null;
         var options = new McpClientOptions();
@@ -366,7 +363,7 @@ public sealed class CliApplicationTests : IDisposable
             };
         }
 
-        await using (var client = await McpClient.CreateAsync(new StreamClientTransport(clientPipe, clientPipe),
+        await using (var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()),
             options, cancellationToken: token))
         {
             var response = await client.CallToolAsync("outrokit_metadata",
@@ -385,7 +382,7 @@ public sealed class CliApplicationTests : IDisposable
                 Assert.NotEqual(true, response.IsError);
             }
         }
-        await clientPipe.DisposeAsync();
+        await toServer.Writer.CompleteAsync();
         await running.WaitAsync(token);
     }
 
