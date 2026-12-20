@@ -24,6 +24,11 @@ public static class WhatsNew
 {
     public static IReadOnlyList<WhatsNewRelease> Releases { get; } =
     [
+        new(Version: null,
+        [
+            new("📂", "Process episodes in a batch",
+                "Preview a folder of episodes and process them in a durable queue from the app or command line. Resume interrupted work and retry failed episodes without starting over.")
+        ]),
         new(Version: "2.1.0",
         [
             new("🔌", "Use OutroKit from your agent",

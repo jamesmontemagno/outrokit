@@ -230,6 +230,44 @@ Downloads do not save app preferences. Transcription never implicitly downloads
 a missing model. Local commands do not need Copilot authentication; only metadata
 uses AI and sends transcript content to the configured provider.
 
+### Batch episodes
+
+Choose **Process a Folder** in the console app or **Batch** in the local web
+app, or create a JSON batch request for the CLI:
+
+```json
+{"inputDirectory": "/path/to/episodes", "outputDirectory": "/path/to/batch-output"}
+```
+
+Alternatively, replace `inputDirectory` with an `inputs` array of paths. Relative
+paths are resolved from the request file. Preview the discovered files and output
+folders before approving the run:
+
+```bash
+outrokit batch preview batch.json
+outrokit batch run batch.json --execute --approval-token "<reviewed approvalToken>"
+outrokit batch run batch.json --retry-failed-only
+outrokit batch run batch.json --retry-failed-only --execute --approval-token "<reviewed retry approvalToken>"
+```
+
+Copy `result.preview.approvalToken` from each preview after reviewing it.
+If files, settings, or queue status change, review and approve the new preview.
+Processing is sequential. Ctrl+C cancels the current run; run the same request
+again to resume completed stages. Each input has an isolated output folder and
+local stage manifest; existing outputs are never overwritten. Changed inputs,
+settings, or Whisper model produce separate outputs. Inspect the JSON summary
+and exit status for failures. An installed Whisper model and ffmpeg are required
+for media; no model is downloaded automatically.
+
+Add `--burn-captions` to both preview and run to burn captions into videos.
+AI title suggestions are optional: use `--generate-metadata` and approve each
+input with `--approve-metadata <path>`. This sends transcript content to Copilot;
+preview never contacts AI. Copilot permission requests still require a user
+decision. A permission-interrupted AI call may have reached the provider: after
+review and approval, preview again with `--generate-metadata` and
+`--retry-pending-metadata`, then use its token, the exact permission ID, and
+`--retry-pending-metadata` to explicitly retry it.
+
 **Response contract.** Each command emits one JSON object on stdout:
 `{"success":true,"command":"...","result":{...},"error":null}`. Failures set
 `success:false` and provide `error.code`, `error.message`, and optional

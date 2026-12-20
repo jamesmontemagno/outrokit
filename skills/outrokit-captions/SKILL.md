@@ -50,6 +50,28 @@ English only; use multilingual models for other languages. Whisper runs locally.
 Subsequent AI metadata generation is separate and sends the transcript to the
 configured provider.
 
+## Batch a folder
+
+Create a JSON request with `inputDirectory` and `outputDirectory` (or an
+`inputs` array instead of `inputDirectory`), then preview before asking the
+user to approve execution:
+
+```bash
+outrokit batch preview batch.json
+outrokit batch run batch.json --execute --approval-token "<reviewed approvalToken>"
+outrokit batch run batch.json --retry-failed-only
+outrokit batch run batch.json --retry-failed-only --execute --approval-token "<reviewed retry approvalToken>"
+```
+
+Use `result.preview.approvalToken` only after the user reviews and approves the
+preview. Re-preview if inputs, settings, or queue status change. Use the same
+settings for preview and run. Add `--burn-captions` to both only
+when the user wants burned video. Runs are sequential, save per-stage state,
+and never overwrite previous outputs. Ctrl+C stops the run; rerun the request
+to resume. Inspect item statuses and the exit code. AI titles are separate:
+never enable `--generate-metadata` or approve an input or permission without
+the user's explicit decision.
+
 ## Check and safely fix
 
 ```bash
