@@ -421,7 +421,7 @@ public sealed class CliApplication
         };
         var previewRetryPendingMetadata = new Option<bool>("--retry-pending-metadata")
         {
-            Description = "Preview an explicit retry of metadata that stopped for a permission request."
+            Description = "Review an interrupted AI call or pending permission before retrying. A retry may incur additional usage."
         };
         batchPreview.Options.Add(previewBurnCaptions);
         batchPreview.Options.Add(previewGenerateMetadata);
@@ -466,7 +466,7 @@ public sealed class CliApplication
         };
         var retryPendingMetadata = new Option<bool>("--retry-pending-metadata")
         {
-            Description = "Explicitly retry AI metadata after a permission request. The interrupted request may have reached AI."
+            Description = "Explicitly retry interrupted AI metadata. The previous call may have reached AI. Approve or deny any pending permission ID."
         };
         var metadataApprovals = new Option<string[]>("--approve-metadata")
         {
@@ -500,6 +500,8 @@ public sealed class CliApplication
             var manifestPath = ExistingFile(parse.GetValue(runManifest));
             var manifest = await ReadBatchManifestAsync(manifestPath, token);
             var generateMetadata = parse.GetValue(runGenerateMetadata);
+            if (parse.GetValue(retryPendingMetadata) && !generateMetadata)
+                throw new ArgumentException("--retry-pending-metadata requires --generate-metadata.");
             var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, SettingsService.CreatePersistedCopy(settings),
                 parse.GetValue(runBurnCaptions), generateMetadata, parse.GetValue(retryFailedOnly),
                 parse.GetValue(retryPendingMetadata));
@@ -535,45 +537,50 @@ public sealed class CliApplication
             var deniedPermissionIds = parse.GetValue(batchPermissionDenials) ?? [];
             if (approvedPermissionIds.Intersect(deniedPermissionIds, StringComparer.OrdinalIgnoreCase).Any())
                 throw new ArgumentException("A permission cannot be both approved and denied.");
-            if (parse.GetValue(retryPendingMetadata))
-            {
-                if (!generateMetadata)
-                    throw new ArgumentException("--retry-pending-metadata requires --generate-metadata.");
-                if (approvedPermissionIds.Length == 0)
-                    throw new ArgumentException("--retry-pending-metadata requires at least one exact --approve-permission ID.");
-            }
+            var decisions = approvedPermissionIds.Concat(deniedPermissionIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var pendingPermissions = cliPreview.Items
+                .Where(item => item.MetadataStatus == "permission_required")
+                .ToDictionary(item => item.InputPath, item => item.PendingPermissionId, PathComparer);
+            if (request.RetryPendingMetadata && pendingPermissions.Count == 0 &&
+                !cliPreview.Items.Any(item => item.MetadataStatus == "running"))
+                throw new ArgumentException("No interrupted metadata calls are pending in this preview.");
+            if (request.RetryPendingMetadata && !decisions.SetEquals(pendingPermissions.Values.OfType<string>()))
+                throw new ArgumentException("Use --approve-permission or --deny-permission for each exact pending permission ID in the preview.");
+            if (!request.RetryPendingMetadata && decisions.Count != 0)
+                throw new ArgumentException("Batch permission decisions require --retry-pending-metadata.");
 
             using var batchCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-            CliPermissionGate? gate = null;
+            var gate = new CliPermissionGate([], batchCancellation);
+            Task<bool> ApproveMetadataAsync(string input, CancellationToken _)
+            {
+                // A decision belongs to this episode only, even if a different episode requests the same action.
+                if (pendingPermissions.GetValueOrDefault(input) is { } id && decisions.Remove(id))
+                {
+                    var approve = approvedPermissionIds.Contains(id, StringComparer.OrdinalIgnoreCase);
+                    gate = new CliPermissionGate(approve ? [id] : [], batchCancellation, approve ? [] : [id]);
+                }
+                else
+                {
+                    gate = new CliPermissionGate([], batchCancellation);
+                }
+                return Task.FromResult(approvedMetadataPaths.Contains(input));
+            }
+
             IMetadataGenerator? generator = null;
             try
             {
                 if (generateMetadata)
                 {
-                    gate = new CliPermissionGate(approvedPermissionIds, batchCancellation, deniedPermissionIds);
                     generator = _generatorFactory(SettingsService.CreatePersistedCopy(request.Settings), (permission, invocation) =>
                         gate.DecideAsync(permission, invocation, requestPermission));
                 }
 
                 var batchService = new BatchService(metadataGenerator: generator,
-                    approveMetadata: generateMetadata
-                        ? (input, _) => Task.FromResult(approvedMetadataPaths.Contains(input))
-                        : null,
-                    shouldPropagateException: exception => exception is CliPermissionRequiredException,
-                    permissionPending: () => gate?.Pending is not null);
-                BatchRunResult run;
-                try
-                {
-                    run = await batchService.RunAsync(request, preview, batchCancellation.Token);
-                }
-                catch (Exception) when (gate?.Pending is not null)
-                {
-                    var pending = gate.Pending!;
-                    return new(new { Preview = cliPreview, Run = (BatchRunResult?)null, Executed = true },
-                        3, new("permission_required", pending.Message, pending.Request));
-                }
+                    approveMetadata: generateMetadata ? ApproveMetadataAsync : null,
+                    pendingPermissionId: () => gate.Pending?.Request.Id);
+                var run = await batchService.RunAsync(request, preview, batchCancellation.Token);
 
-                if (gate?.Pending is { } pendingPermission)
+                if (gate.Pending is { } pendingPermission)
                     return new(new { Preview = cliPreview, Run = run, Executed = true },
                         3, new("permission_required", pendingPermission.Message, pendingPermission.Request));
                 if (run.Cancelled || run.Items.Any(item => item.Status == BatchItemStatus.Cancelled))
@@ -631,6 +638,8 @@ public sealed class CliApplication
         string OutputDirectory,
         string ManifestPath,
         string ExistingStatus,
+        string? MetadataStatus,
+        string? PendingPermissionId,
         string? CaptionedVideoFormat);
     private sealed record CliBatchAiPlan(
         bool GenerateMetadata,
@@ -743,11 +752,12 @@ public sealed class CliApplication
         var items = new List<CliBatchPreviewItem>();
         foreach (var item in preview.Items)
         {
-            var status = await ReadExistingBatchStatusAsync(item.ManifestPath, token);
+            var state = item.State ?? await BatchService.ReadStateAsync(item.ManifestPath, token);
             var format = request.BurnCaptions
                 ? CaptionBurnService.GetOutputExtensions(item.InputPath)[0]
                 : null;
-            items.Add(new(item.InputPath, item.OutputDirectory, item.ManifestPath, status, format));
+            items.Add(new(item.InputPath, item.OutputDirectory, item.ManifestPath, state.Status,
+                state.MetadataStatus, state.PendingPermissionId, format));
         }
 
         var stages = new List<string> { "Local transcription to SRT" };
@@ -755,6 +765,8 @@ public sealed class CliApplication
             stages.Add("Local captioned-video render");
         if (request.GenerateMetadata)
             stages.Add("AI title generation (sends each approved transcript to Copilot)");
+        if (request.RetryPendingMetadata)
+            stages.Add("Retry interrupted AI calls that may already have completed; additional usage is possible");
         stages.Add(request.GenerateMetadata ? "Local SRT and title export" : "Local SRT export");
 
         var aiPlan = new CliBatchAiPlan(
@@ -802,30 +814,6 @@ public sealed class CliApplication
         }, JsonOptions);
         var approvalToken = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tokenText)));
         return new(items, stages, aiPlan, settings, approvalToken);
-    }
-
-    private static async Task<string> ReadExistingBatchStatusAsync(string manifestPath, CancellationToken token)
-    {
-        if (!File.Exists(manifestPath))
-            return "new";
-        if ((File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
-            return "blocked_symlink";
-        try
-        {
-            await using var stream = File.OpenRead(manifestPath);
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: token);
-            return document.RootElement.TryGetProperty("Status", out var status) && status.ValueKind == JsonValueKind.String
-                ? status.GetString() ?? "unknown"
-                : "unknown";
-        }
-        catch (JsonException)
-        {
-            return "invalid_manifest";
-        }
-        catch (IOException)
-        {
-            return "unavailable";
-        }
     }
 
     private static Option<string?> Output(Command command, bool required = true)

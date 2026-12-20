@@ -235,9 +235,9 @@ public class AppWorkflow
                     ConsoleUI.ShowInfo($"Item {index + 1}/{preview.Items.Count}: {item.InputPath}");
                     var singleRequest = request with { Inputs = [item.InputPath] };
                     var current = await new BatchService().PreviewAsync(singleRequest, cancellationToken);
-                    if (current.Items[0].OutputDirectory != item.OutputDirectory)
+                    if (current.Items[0] != item)
                     {
-                        ConsoleUI.ShowWarning("Input or settings changed since preview; this item was not run. Preview again.");
+                        ConsoleUI.ShowWarning("Input, settings or saved progress changed since preview; this item was not run. Preview again.");
                         failed++;
                         continue;
                     }
@@ -245,9 +245,12 @@ public class AppWorkflow
                     var approved = false;
                     if (request.GenerateMetadata)
                     {
-                        approved = AnsiConsole.Confirm(
-                            $"Allow sending the transcript for '{Markup.Escape(item.InputPath)}' to Copilot for AI titles if needed?",
-                            defaultValue: false);
+                        var retry = item.State?.MetadataStatus is "running" or "permission_required";
+                        var prompt = retry
+                            ? "The interrupted request may have reached Copilot. Retry AI titles for this episode with possible additional usage?"
+                            : $"Allow sending the transcript for '{Markup.Escape(item.InputPath)}' to Copilot for AI titles if needed?";
+                        approved = AnsiConsole.Confirm(prompt, defaultValue: false);
+                        singleRequest = singleRequest with { RetryPendingMetadata = retry && approved };
                         if (cancellationToken.IsCancellationRequested)
                             return true;
                         if (!approved)

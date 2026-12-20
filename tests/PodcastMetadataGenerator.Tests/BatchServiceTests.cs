@@ -195,6 +195,27 @@ public sealed class BatchServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AmbiguousMetadataRequiresExplicitRetryEvenAfterAnUnapprovedAttempt()
+    {
+        var request = Request(Input("episode.mp4")) with { GenerateMetadata = true };
+        var stages = new FakeStages { OnGenerate = () => throw new TaskCanceledException() };
+        var approved = true;
+        var service = new BatchService(stages, new FakeGenerator(), (_, _) => Task.FromResult(approved));
+        var interrupted = await service.RunAsync(request);
+        Assert.Equal(BatchItemStatus.Failed, interrupted.Items[0].Status);
+        stages.OnGenerate = null;
+        approved = false;
+        var retry = request with { RetryPendingMetadata = true };
+        Assert.Equal(BatchItemStatus.Failed, (await service.RunAsync(retry)).Items[0].Status);
+        approved = true;
+        var automatic = await service.RunAsync(request with { RetryFailedOnly = true });
+        Assert.Equal(BatchItemStatus.Failed, automatic.Items[0].Status);
+        Assert.Equal(1, stages.Generations);
+        Assert.Equal(BatchItemStatus.Succeeded, (await service.RunAsync(retry)).Items[0].Status);
+        Assert.Equal(2, stages.Generations);
+    }
+
+    [Fact]
     public async Task PermissionCancellationRequiresExplicitRetry()
     {
         var input = Input("episode.srt");
@@ -202,7 +223,7 @@ public sealed class BatchServiceTests : IDisposable
         var cts = new CancellationTokenSource();
         stages.OnGenerate = () => { cts.Cancel(); throw new OperationCanceledException(cts.Token); };
         var service = new BatchService(stages, new FakeGenerator(), (_, _) => Task.FromResult(true),
-            permissionPending: () => true);
+            pendingPermissionId: () => "pending");
         var request = Request(input) with { GenerateMetadata = true };
         Assert.True((await service.RunAsync(request, cts.Token)).Cancelled);
         stages.OnGenerate = null;

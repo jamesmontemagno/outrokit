@@ -12,7 +12,9 @@ public sealed record BatchRequest(
     bool RetryPendingMetadata = false);
 
 public sealed record BatchPreview(IReadOnlyList<BatchItemPreview> Items);
-public sealed record BatchItemPreview(string InputPath, string OutputDirectory, string ManifestPath);
+public sealed record BatchItemPreview(string InputPath, string OutputDirectory, string ManifestPath,
+    BatchItemState? State = null);
+public sealed record BatchItemState(string Status, string? MetadataStatus = null, string? PendingPermissionId = null);
 public sealed record BatchRunResult(IReadOnlyList<BatchItemResult> Items, bool Cancelled);
 public sealed record BatchItemResult(string InputPath, string OutputDirectory, BatchItemStatus Status, string? Error);
 public enum BatchItemStatus { Succeeded, Failed, Skipped, Cancelled }
@@ -32,21 +34,18 @@ public sealed class BatchService
     private readonly IBatchStages _stages;
     private readonly IMetadataGenerator? _metadataGenerator;
     private readonly Func<string, CancellationToken, Task<bool>>? _approveMetadata;
-    private readonly Func<Exception, bool>? _shouldPropagateException;
-    private readonly Func<bool>? _permissionPending;
+    private readonly Func<string?>? _pendingPermissionId;
     private readonly IProgress<BatchProgress>? _progress;
 
     public BatchService(IBatchStages? stages = null, IMetadataGenerator? metadataGenerator = null,
         Func<string, CancellationToken, Task<bool>>? approveMetadata = null,
-        Func<Exception, bool>? shouldPropagateException = null, IProgress<BatchProgress>? progress = null,
-        Func<bool>? permissionPending = null)
+        IProgress<BatchProgress>? progress = null, Func<string?>? pendingPermissionId = null)
     {
         _stages = stages ?? new DefaultBatchStages();
         _metadataGenerator = metadataGenerator;
         _approveMetadata = approveMetadata;
-        _shouldPropagateException = shouldPropagateException;
         _progress = progress;
-        _permissionPending = permissionPending;
+        _pendingPermissionId = pendingPermissionId;
     }
 
     public async Task<BatchPreview> PreviewAsync(BatchRequest request, CancellationToken cancellationToken = default)
@@ -63,9 +62,34 @@ public sealed class BatchService
             var fingerprint = await InputFingerprintAsync(path, cancellationToken);
             var key = HashText(JsonSerializer.Serialize(new { path, fingerprint, settings }));
             var directory = Path.Combine(root, $"{SafeName(path)}-{key}");
-            items.Add(new BatchItemPreview(path, directory, Path.Combine(directory, "batch-manifest.json")));
+            var manifestPath = Path.Combine(directory, "batch-manifest.json");
+            // Bind AI approval to the reviewed retry state, including the exact permission request.
+            var state = request.GenerateMetadata ? await ReadStateAsync(manifestPath, cancellationToken) : null;
+            items.Add(new BatchItemPreview(path, directory, manifestPath, state));
         }
         return new BatchPreview(items);
+    }
+
+    public static async Task<BatchItemState> ReadStateAsync(string manifestPath, CancellationToken ct)
+    {
+        try
+        {
+            if (!File.Exists(manifestPath)) return new("new");
+            EnsureNoDirectoryLinks(Path.GetDirectoryName(manifestPath)!);
+            if ((File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
+                return new("blocked_symlink");
+            await using var stream = File.OpenRead(manifestPath);
+            var manifest = await JsonSerializer.DeserializeAsync<BatchManifest>(stream, JsonOptions, ct);
+            return manifest?.Stages is null ? new("invalid_manifest") : StateOf(manifest);
+        }
+        catch (JsonException) { return new("invalid_manifest"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new("unavailable"); }
+    }
+
+    private static BatchItemState StateOf(BatchManifest manifest)
+    {
+        var metadata = manifest.Stages.GetValueOrDefault("metadata");
+        return new(manifest.Status, metadata?.Status, metadata?.PendingPermissionId);
     }
 
     public async Task<BatchRunResult> RunAsync(BatchRequest request, CancellationToken cancellationToken = default)
@@ -104,12 +128,12 @@ public sealed class BatchService
                 results.Add(new(item.InputPath, item.OutputDirectory, BatchItemStatus.Cancelled, null));
                 return new BatchRunResult(results, true);
             }
-            catch (Exception ex) when (!ShouldPropagate(ex))
+            catch (Exception ex)
             {
                 results.Add(new(item.InputPath, item.OutputDirectory, BatchItemStatus.Failed, ex.Message));
             }
         }
-        return new BatchRunResult(results, false);
+        return new BatchRunResult(results, cancellationToken.IsCancellationRequested);
     }
 
     private async Task<BatchItemResult> RunItemAsync(BatchItemPreview item, BatchRequest request, CancellationToken ct)
@@ -129,16 +153,20 @@ public sealed class BatchService
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var settingsFingerprint = await SettingsFingerprintAsync(request, ct);
         var inputFingerprint = await InputFingerprintAsync(item.InputPath, ct);
-        var manifest = File.Exists(item.ManifestPath)
+        var existing = File.Exists(item.ManifestPath);
+        var manifest = existing
             ? JsonSerializer.Deserialize<BatchManifest>(await File.ReadAllTextAsync(item.ManifestPath, ct), JsonOptions)
                 ?? throw new InvalidDataException("Invalid batch manifest.")
             : new BatchManifest { InputPath = item.InputPath, InputFingerprint = inputFingerprint, SettingsFingerprint = settingsFingerprint };
         if (!string.Equals(manifest.InputPath, item.InputPath, StringComparison.Ordinal)
             || manifest.InputFingerprint != inputFingerprint || manifest.SettingsFingerprint != settingsFingerprint)
             throw new InvalidDataException("Batch manifest does not match the input and settings.");
+        if (item.State is not null && item.State != (existing ? StateOf(manifest) : new BatchItemState("new")))
+            throw new InvalidDataException("Batch state changed since preview; review the new preview.");
         var validateOnly = request.RetryFailedOnly && manifest.Status == "succeeded";
-        if (request.RetryFailedOnly && File.Exists(item.ManifestPath) && manifest.Status != "failed" && !validateOnly)
+        if (request.RetryFailedOnly && existing && manifest.Status != "failed" && !validateOnly)
             return Result(BatchItemStatus.Skipped, "This item is incomplete; run the batch normally to resume it.");
+        var metadataCallStarted = false;
         var metadataCallReturned = false;
         try
         {
@@ -201,6 +229,7 @@ public sealed class BatchService
                         throw new InvalidOperationException("Metadata generation was not approved.");
                     await VerifyInputsAsync();
                     var transcript = await ReadVerifiedTranscriptAsync();
+                    metadataCallStarted = true;
                     var titles = await _stages.GenerateTitlesAsync(transcript, request.Settings, _metadataGenerator, ct);
                     metadataCallReturned = true;
                     var partial = Path.Combine(item.OutputDirectory, $".batch-{Guid.NewGuid():N}.partial");
@@ -258,7 +287,6 @@ public sealed class BatchService
             manifest.Status = "failed";
             manifest.Error = ex.Message;
             await SaveManifestAsync(item.ManifestPath, manifest);
-            if (ShouldPropagate(ex)) throw;
             return Result(BatchItemStatus.Failed, ex.Message);
         }
 
@@ -306,10 +334,9 @@ public sealed class BatchService
                 await SaveManifestAsync(item.ManifestPath, manifest);
                 return;
             }
-            if (name == "metadata" && previous?.Status == "running")
-                throw new InvalidOperationException("The previous metadata call may have completed; refusing to repeat it automatically.");
-            if (name == "metadata" && previous?.Status == "permission_required" && !request.RetryPendingMetadata)
-                throw new InvalidOperationException("Metadata permission was requested; explicit permission retry is required.");
+            var pendingMetadata = name == "metadata" && previous?.Status is "running" or "permission_required";
+            if (pendingMetadata && !request.RetryPendingMetadata)
+                throw new InvalidOperationException("The previous metadata call may have reached AI. Review and explicitly retry pending metadata.");
             if (paths.Any(path => File.Exists(path) || Directory.Exists(path)))
                 throw new IOException($"The {name} output already exists; refusing to overwrite it.");
             manifest.Stages[name] = new BatchStageManifest { Status = "running" };
@@ -330,10 +357,12 @@ public sealed class BatchService
                 // A cancelled or interrupted AI request can have completed remotely.
                 if (manifest.Stages[name].Status != "prepared")
                 {
-                    if (name == "metadata" && !metadataCallReturned
-                        && (_permissionPending?.Invoke() == true || ShouldPropagate(ex)))
-                        manifest.Stages[name] = new BatchStageManifest { Status = "permission_required" };
-                    else if (name != "metadata" || (!metadataCallReturned && !ct.IsCancellationRequested))
+                    if (pendingMetadata && !metadataCallStarted)
+                        manifest.Stages[name] = previous!;
+                    else if (name == "metadata" && !metadataCallReturned && _pendingPermissionId?.Invoke() is { } permissionId)
+                        manifest.Stages[name] = new BatchStageManifest { Status = "permission_required", PendingPermissionId = permissionId };
+                    else if (name != "metadata" || !metadataCallStarted ||
+                        (!metadataCallReturned && !ct.IsCancellationRequested && ex is not OperationCanceledException))
                         manifest.Stages[name] = new BatchStageManifest { Status = "failed" };
                 }
                 _progress?.Report(new(item.InputPath, name, "failed"));
@@ -453,9 +482,8 @@ public sealed class BatchService
         public string Status { get; set; } = "";
         public List<string> Outputs { get; set; } = [];
         public string? StagedName { get; set; }
+        public string? PendingPermissionId { get; set; }
     }
-
-    private bool ShouldPropagate(Exception ex) => _shouldPropagateException?.Invoke(ex) == true;
 
     private static async Task<string> SettingsFingerprintAsync(BatchRequest request, CancellationToken ct)
     {
