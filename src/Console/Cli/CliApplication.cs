@@ -497,7 +497,8 @@ public sealed class CliApplication
         {
             if (parse.GetValue(overwrite))
                 throw new ArgumentException("Batch outputs are never overwritten; --overwrite is not supported.");
-            var manifest = await ReadBatchManifestAsync(parse.GetValue(runManifest), token);
+            var manifestPath = ExistingFile(parse.GetValue(runManifest));
+            var manifest = await ReadBatchManifestAsync(manifestPath, token);
             var generateMetadata = parse.GetValue(runGenerateMetadata);
             var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, settings,
                 parse.GetValue(runBurnCaptions), generateMetadata, parse.GetValue(retryFailedOnly),
@@ -515,7 +516,7 @@ public sealed class CliApplication
                 return new(new { Preview = cliPreview, Executed = false }, 2,
                     new("preview_changed", "Inputs, settings, or existing batch status changed since preview; review this preview and approve its new token."));
 
-            var manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(parse.GetValue(runManifest)))!;
+            var manifestDirectory = Path.GetDirectoryName(manifestPath)!;
             var approvedMetadataPaths = (parse.GetValue(metadataApprovals) ?? [])
                 .Select(path => Path.GetFullPath(path, manifestDirectory))
                 .ToHashSet(PathComparer);
@@ -663,7 +664,7 @@ public sealed class CliApplication
 
         var hasInputs = manifest?.Inputs is { Length: > 0 };
         var hasInputDirectory = !string.IsNullOrWhiteSpace(manifest?.InputDirectory);
-        if (hasInputs == hasInputDirectory || manifest?.Inputs is { Length: 0 })
+        if (manifest is null || hasInputs == hasInputDirectory || manifest.Inputs is { Length: 0 })
             throw new ArgumentException("The batch manifest must contain either a non-empty 'inputs' array or an 'inputDirectory', but not both.");
         if (string.IsNullOrWhiteSpace(manifest.OutputDirectory))
             throw new ArgumentException("The batch manifest must contain a non-empty 'outputDirectory'.");
