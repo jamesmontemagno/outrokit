@@ -70,7 +70,13 @@ when the user wants burned video. Runs are sequential, save per-stage state,
 and never overwrite previous outputs. Ctrl+C stops the run; rerun the request
 to resume. Inspect item statuses and the exit code. AI titles are separate:
 never enable `--generate-metadata` or approve an input or permission without
-the user's explicit decision.
+the user's explicit decision. For an interrupted AI call, show the user any
+partial results and warn that retrying may incur additional usage. Only after
+confirmation, preview and run with `--generate-metadata --retry-pending-metadata`,
+using the new approval token and per-input `--approve-metadata` paths. On exit
+3, show `error.details` and ask for an explicit `--approve-permission <id>` or
+`--deny-permission <id>` matching the episode's `pendingPermissionId`. Never
+invent an ID for a `running` stage.
 
 ## Check and safely fix
 

@@ -153,6 +153,28 @@ public sealed class CliApplicationTests : IDisposable
         Assert.Equal(2, result.Json.GetProperty("result").GetProperty("preview").GetProperty("items").GetArrayLength());
     }
 
+    [SymbolicLinkFact]
+    public async Task Batch_discovery_excludes_physical_outputs_under_a_linked_input_root()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_directory, "episodes"));
+        var link = Directory.CreateSymbolicLink(Path.Combine(_directory, "alias"), folder.FullName);
+        Write(Path.Combine("episodes", "original.srt"), "input");
+        Write(Path.Combine("episodes", "nested", "output", "transcript.srt"), "previous output");
+        var manifest = Write("folder-batch.json", JsonSerializer.Serialize(new
+        {
+            inputDirectory = link.FullName,
+            outputDirectory = Path.Combine(folder.FullName, "nested", "output")
+        }));
+
+        var result = await Run(["batch", "preview", manifest]);
+        Assert.Equal(0, result.ExitCode);
+        var item = Assert.Single(result.Json.GetProperty("result").GetProperty("preview").GetProperty("items").EnumerateArray());
+        Assert.Equal(Path.Combine(link.FullName, "original.srt"), item.GetProperty("inputPath").GetString());
+
+        Write("folder-batch.json", JsonSerializer.Serialize(new { inputDirectory = link.FullName, outputDirectory = folder.FullName }));
+        Assert.Equal(2, (await Run(["batch", "preview", manifest])).ExitCode);
+    }
+
     [Fact]
     public async Task Batch_run_requires_execute_and_resumes_or_retries_with_status()
     {

@@ -693,8 +693,6 @@ public sealed class CliApplication
             var inputDirectory = Path.GetFullPath(manifest.InputDirectory!, manifestDirectory);
             if (!Directory.Exists(inputDirectory))
                 throw new ArgumentException($"Batch input directory not found: {inputDirectory}");
-            if (PathComparer.Equals(inputDirectory, outputDirectory))
-                throw new ArgumentException("The batch outputDirectory cannot be the same as inputDirectory.");
             fullInputs = DiscoverBatchInputs(inputDirectory, outputDirectory);
             if (fullInputs.Length == 0)
                 throw new ArgumentException("The input directory contains no supported audio/video media or .srt transcripts.");
@@ -709,7 +707,12 @@ public sealed class CliApplication
     private static string[] DiscoverBatchInputs(string inputDirectory, string outputDirectory)
     {
         var inputs = new List<string>();
-        var outputIsInsideInput = IsWithinDirectory(outputDirectory, inputDirectory);
+        // Keep the user's input paths in the preview, but exclude outputs reached through another alias.
+        var relativeOutput = Path.GetRelativePath(CaptionBurnService.ResolvePhysicalPath(inputDirectory),
+            CaptionBurnService.ResolvePhysicalPath(outputDirectory));
+        if (relativeOutput == ".")
+            throw new ArgumentException("The batch outputDirectory cannot be the same as inputDirectory.");
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var directories = new Stack<string>();
         directories.Push(inputDirectory);
         while (directories.TryPop(out var directory))
@@ -723,7 +726,7 @@ public sealed class CliApplication
             foreach (var child in Directory.EnumerateDirectories(directory))
             {
                 var fullChild = Path.GetFullPath(child);
-                if (outputIsInsideInput && IsWithinDirectory(fullChild, outputDirectory) ||
+                if (string.Equals(Path.GetRelativePath(inputDirectory, fullChild).Normalize(), relativeOutput, comparison) ||
                     (File.GetAttributes(fullChild) & FileAttributes.ReparsePoint) != 0)
                     continue;
                 directories.Push(fullChild);
@@ -737,13 +740,6 @@ public sealed class CliApplication
         var extension = Path.GetExtension(path);
         return MediaTranscriptService.HasMediaExtension(path) ||
                extension.Equals(".srt", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsWithinDirectory(string path, string directory)
-    {
-        var relative = Path.GetRelativePath(directory, path);
-        return relative == "." || !Path.IsPathRooted(relative) && relative != ".." &&
-               !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
     }
 
     private static async Task<CliBatchPreview> CreateCliBatchPreviewAsync(

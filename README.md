@@ -252,9 +252,10 @@ outrokit batch run batch.json --retry-failed-only --execute --approval-token "<r
 
 Copy `result.preview.approvalToken` from each preview after reviewing it.
 If files, settings, or queue status change, review and approve the new preview.
-Processing is sequential. Ctrl+C cancels the current run; run the same request
-again to resume completed stages. Each input has an isolated output folder and
-local stage manifest; existing outputs are never overwritten. Changed inputs,
+Processing is sequential. Ctrl+C cancels the current run; preview again and
+run the same request to reuse completed stages. Each input has an isolated output
+folder and local stage manifest. Retry checks completed outputs too: missing or
+edited files are reported as failures, never silently replaced. Changed inputs,
 settings, or Whisper model produce separate outputs. Inspect the JSON summary
 and exit status for failures. An installed Whisper model and ffmpeg are required
 for media; no model is downloaded automatically.
@@ -262,11 +263,20 @@ for media; no model is downloaded automatically.
 Add `--burn-captions` to both preview and run to burn captions into videos.
 AI title suggestions are optional: use `--generate-metadata` and approve each
 input with `--approve-metadata <path>`. This sends transcript content to Copilot;
-preview never contacts AI. Copilot permission requests still require a user
-decision. A permission-interrupted AI call may have reached the provider: after
-review and approval, preview again with `--generate-metadata` and
-`--retry-pending-metadata`, then use its token, the exact permission ID, and
-`--retry-pending-metadata` to explicitly retry it.
+preview never contacts AI. Batch prompts and exports exclude the previously
+loaded episode's context.
+
+**Interrupted AI calls** may already have reached Copilot. Normal resume never
+repeats them automatically. In the console, confirm the retry for that episode.
+In the CLI, review a new preview with `--generate-metadata --retry-pending-metadata`.
+Only if you accept possible additional usage, run with both flags, the new token,
+and the usual per-input approvals. Check `result.preview.items`:
+
+- `metadataStatus: running` means the outcome is unknown. No permission ID is needed.
+- `metadataStatus: permission_required` means Copilot asked for a decision.
+  Exit code 3 includes the request in `error.details` and earlier results in
+  `result.run.items`. Pass `--approve-permission <id>` or `--deny-permission <id>`
+  for the exact `pendingPermissionId` shown for that episode.
 
 **Response contract.** Each command emits one JSON object on stdout:
 `{"success":true,"command":"...","result":{...},"error":null}`. Failures set
