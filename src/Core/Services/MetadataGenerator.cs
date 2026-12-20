@@ -18,6 +18,7 @@ public partial class MetadataGenerator : IMetadataGenerator
     private CopilotClient? _client;
     private bool _isInitialized;
     private string? _resolvedModel;
+    public string Model => _settings.Model;
     
     [GeneratedRegex(@"^\d+\.\s*", RegexOptions.Multiline)]
     private static partial Regex NumberedListRegex();

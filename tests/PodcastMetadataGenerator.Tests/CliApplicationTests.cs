@@ -265,6 +265,7 @@ public sealed class CliApplicationTests : IDisposable
         var calls = 0;
         var app = new CliApplication((settings, _) => new FakeGenerator
         {
+            Model = "fallback",
             Permission = () =>
             {
                 Assert.Null(settings.EpisodeContext);
@@ -284,7 +285,10 @@ public sealed class CliApplicationTests : IDisposable
             foreach (var item in run.Json.GetProperty("result").GetProperty("run").GetProperty("items").EnumerateArray())
             {
                 var export = Path.Combine(item.GetProperty("outputDirectory").GetString()!, "export", "transcript_manifest.json");
-                Assert.DoesNotContain("previous guest", await File.ReadAllTextAsync(export));
+                var json = await File.ReadAllTextAsync(export);
+                Assert.DoesNotContain("previous guest", json);
+                using var document = JsonDocument.Parse(json);
+                Assert.Equal("fallback", document.RootElement.GetProperty("model").GetString());
             }
             Assert.Equal(2, calls);
         }
@@ -373,6 +377,44 @@ public sealed class CliApplicationTests : IDisposable
     }
 
     [Fact]
+    public async Task Batch_retries_can_restate_prior_decisions_for_multiple_permissions_on_one_episode()
+    {
+        var input = Write("two-requests.srt", "1\n00:00:00,000 --> 00:00:02,000\nEpisode\n");
+        var manifest = WriteBatchManifest("batch.json", [input], Path.Combine(_directory, "output"));
+        var decisions = new List<bool>();
+        var app = new CliApplication((_, permissions) => new FakeGenerator
+        {
+            Permission = async () =>
+            {
+                var invocation = new PermissionInvocation { SessionId = "batch" };
+                foreach (var path in new[] { "/first", "/second" })
+                    decisions.Add(await permissions(new PermissionRequestRead { Path = path, Intention = "Read" }, invocation));
+                return true;
+            }
+        });
+
+        async Task<(int ExitCode, JsonElement Json, string Error)> Attempt(params string[] options)
+        {
+            var flags = options.Length == 0 ? Array.Empty<string>() : new[] { "--retry-pending-metadata" };
+            var preview = await Run(["batch", "preview", manifest, "--generate-metadata", .. flags]);
+            var token = preview.Json.GetProperty("result").GetProperty("preview").GetProperty("approvalToken").GetString()!;
+            return await Run(["batch", "run", manifest, "--generate-metadata", "--approve-metadata", input,
+                "--execute", "--approval-token", token, .. flags, .. options], app);
+        }
+
+        var first = await Attempt();
+        Assert.Equal(3, first.ExitCode);
+        var a = first.Json.GetProperty("error").GetProperty("details").GetProperty("id").GetString()!;
+        var second = await Attempt("--approve-permission", a);
+        Assert.Equal(3, second.ExitCode);
+        var b = second.Json.GetProperty("error").GetProperty("details").GetProperty("id").GetString()!;
+        Assert.NotEqual(a, b);
+        var result = await Attempt("--approve-permission", a, "--deny-permission", b);
+        Assert.True(result.ExitCode == 0, result.Json.ToString());
+        Assert.Equal([true, true, false], decisions);
+    }
+
+    [Fact]
     public async Task Interrupted_batch_ai_requires_a_reviewed_retry_but_no_unrelated_permission()
     {
         var input = Write("interrupted.srt", "1\n00:00:00,000 --> 00:00:02,000\nEpisode\n");
@@ -388,6 +430,8 @@ public sealed class CliApplicationTests : IDisposable
                     cts.Cancel();
                     throw new OperationCanceledException(cts.Token);
                 }
+                if (calls == 2)
+                    throw new TaskCanceledException();
                 return Task.FromResult(true);
             }
         });
@@ -411,9 +455,16 @@ public sealed class CliApplicationTests : IDisposable
         Assert.Equal(2, stale.ExitCode);
         Assert.Equal(1, calls);
 
-        var result = await Run([.. run, "--retry-pending-metadata", "--approval-token", retryToken], app);
-        Assert.True(result.ExitCode == 0, result.Json.ToString());
+        var interruptedAgain = await Run([.. run, "--retry-pending-metadata", "--approval-token", retryToken], app);
+        Assert.Equal(1, interruptedAgain.ExitCode);
+        var replay = await Run([.. run, "--retry-pending-metadata", "--approval-token", retryToken], app);
+        Assert.Equal(2, replay.ExitCode);
         Assert.Equal(2, calls);
+        var renewed = await Run([.. preview, "--retry-pending-metadata"]);
+        var newToken = renewed.Json.GetProperty("result").GetProperty("preview").GetProperty("approvalToken").GetString()!;
+        var result = await Run([.. run, "--retry-pending-metadata", "--approval-token", newToken], app);
+        Assert.True(result.ExitCode == 0, result.Json.ToString());
+        Assert.Equal(3, calls);
     }
 
     [Fact]
@@ -813,6 +864,7 @@ public sealed class CliApplicationTests : IDisposable
 
     private sealed class FakeGenerator : IMetadataGenerator
     {
+        public string? Model { get; init; }
         public int TitleCalls { get; private set; }
         public int ChapterCalls { get; private set; }
         public List<DescriptionLength> DescriptionCalls { get; } = [];

@@ -538,14 +538,15 @@ public sealed class CliApplication
             if (approvedPermissionIds.Intersect(deniedPermissionIds, StringComparer.OrdinalIgnoreCase).Any())
                 throw new ArgumentException("A permission cannot be both approved and denied.");
             var decisions = approvedPermissionIds.Concat(deniedPermissionIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var pendingPermissions = cliPreview.Items
-                .Where(item => item.MetadataStatus == "permission_required")
-                .ToDictionary(item => item.InputPath, item => item.PendingPermissionId, PathComparer);
-            if (request.RetryPendingMetadata && pendingPermissions.Count == 0 &&
-                !cliPreview.Items.Any(item => item.MetadataStatus == "running"))
+            var interrupted = cliPreview.Items
+                .Where(item => item.MetadataStatus is "permission_required" or "running")
+                .ToDictionary(item => item.InputPath, PathComparer);
+            if (request.RetryPendingMetadata && interrupted.Count == 0)
                 throw new ArgumentException("No interrupted metadata calls are pending in this preview.");
-            if (request.RetryPendingMetadata && !decisions.SetEquals(pendingPermissions.Values.OfType<string>()))
-                throw new ArgumentException("Use --approve-permission or --deny-permission for each exact pending permission ID in the preview.");
+            if (request.RetryPendingMetadata &&
+                (!decisions.IsSupersetOf(interrupted.Values.Select(item => item.PendingPermissionId).OfType<string>()) ||
+                 !decisions.IsSubsetOf(interrupted.Values.SelectMany(item => item.ReviewedPermissionIds()))))
+                throw new ArgumentException("Approve or deny each pending permission ID. Only IDs in the reviewed preview are allowed.");
             if (!request.RetryPendingMetadata && decisions.Count != 0)
                 throw new ArgumentException("Batch permission decisions require --retry-pending-metadata.");
 
@@ -554,15 +555,9 @@ public sealed class CliApplication
             Task<bool> ApproveMetadataAsync(string input, CancellationToken _)
             {
                 // A decision belongs to this episode only, even if a different episode requests the same action.
-                if (pendingPermissions.GetValueOrDefault(input) is { } id && decisions.Remove(id))
-                {
-                    var approve = approvedPermissionIds.Contains(id, StringComparer.OrdinalIgnoreCase);
-                    gate = new CliPermissionGate(approve ? [id] : [], batchCancellation, approve ? [] : [id]);
-                }
-                else
-                {
-                    gate = new CliPermissionGate([], batchCancellation);
-                }
+                var ids = interrupted.GetValueOrDefault(input)?.ReviewedPermissionIds().Where(decisions.Remove).ToArray() ?? [];
+                gate = new CliPermissionGate(approvedPermissionIds.Intersect(ids, StringComparer.OrdinalIgnoreCase),
+                    batchCancellation, deniedPermissionIds.Intersect(ids, StringComparer.OrdinalIgnoreCase));
                 return Task.FromResult(approvedMetadataPaths.Contains(input));
             }
 
@@ -639,8 +634,17 @@ public sealed class CliApplication
         string ManifestPath,
         string ExistingStatus,
         string? MetadataStatus,
+        Guid? MetadataAttemptId,
         string? PendingPermissionId,
-        string? CaptionedVideoFormat);
+        IReadOnlyList<string>? PriorPermissionIds,
+        string? CaptionedVideoFormat)
+    {
+        public IEnumerable<string> ReviewedPermissionIds()
+        {
+            if (PendingPermissionId is not null) yield return PendingPermissionId;
+            foreach (var id in PriorPermissionIds ?? []) yield return id;
+        }
+    }
     private sealed record CliBatchAiPlan(
         bool GenerateMetadata,
         bool SendsTranscriptToAi,
@@ -753,7 +757,7 @@ public sealed class CliApplication
                 ? CaptionBurnService.GetOutputExtensions(item.InputPath)[0]
                 : null;
             items.Add(new(item.InputPath, item.OutputDirectory, item.ManifestPath, state.Status,
-                state.MetadataStatus, state.PendingPermissionId, format));
+                state.MetadataStatus, state.MetadataAttemptId, state.PendingPermissionId, state.PriorPermissionIds, format));
         }
 
         var stages = new List<string> { "Local transcription to SRT" };

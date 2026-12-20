@@ -4,6 +4,9 @@ namespace PodcastMetadataGenerator.Core.Services;
 
 public interface IMetadataGenerator : IAsyncDisposable
 {
+    /// <summary>The model used for generation after any provider fallback.</summary>
+    string? Model => null;
+
     Task<List<string>> GenerateTitlesAsync(
         Transcript transcript, TitleStyle? style = null, Action<string>? onChunk = null,
         CancellationToken cancellationToken = default);

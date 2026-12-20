@@ -276,7 +276,10 @@ and the usual per-input approvals. Check `result.preview.items`:
 - `metadataStatus: permission_required` means Copilot asked for a decision.
   Exit code 3 includes the request in `error.details` and earlier results in
   `result.run.items`. Pass `--approve-permission <id>` or `--deny-permission <id>`
-  for the exact `pendingPermissionId` shown for that episode.
+  for the exact `pendingPermissionId` shown for that episode. If generation
+  asks for multiple permissions, repeat decisions for any `priorPermissionIds`
+  needed on restart. Decisions are never remembered as approvals. Review a
+  fresh preview after each interruption, even if the status looks unchanged.
 
 **Response contract.** Each command emits one JSON object on stdout:
 `{"success":true,"command":"...","result":{...},"error":null}`. Failures set
