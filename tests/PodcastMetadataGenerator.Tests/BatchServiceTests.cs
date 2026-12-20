@@ -73,6 +73,24 @@ public sealed class BatchServiceTests : IDisposable
         Assert.Equal(1, stages.Transcriptions);
     }
 
+    [SymbolicLinkFact]
+    public async Task LinkedOutputAncestorIsRejectedBeforeWriting()
+    {
+        var input = Input("episode.srt");
+        var target = Directory.CreateDirectory(Path.Combine(_root, "private", "var"));
+        var link = Directory.CreateSymbolicLink(Path.Combine(_root, "var"), target.FullName);
+        var request = Request(input) with { OutputDirectory = Path.Combine(link.FullName, "output") };
+        var stages = new FakeStages();
+
+        var result = await new BatchService(stages).RunAsync(request);
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal(BatchItemStatus.Failed, item.Status);
+        Assert.Contains(link.FullName, item.Error);
+        Assert.Empty(target.EnumerateFileSystemInfos());
+        Assert.Equal(0, stages.Transcriptions);
+    }
+
     [Fact]
     public async Task ExistingCaptionedVideoIsNeverOverwritten()
     {
@@ -266,7 +284,7 @@ public sealed class BatchServiceTests : IDisposable
 
     private string Input(string relative, string content = "hello")
     {
-        var path = Path.Combine(_root, relative);
+        var path = Path.GetFullPath(relative, _root);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
         return path;

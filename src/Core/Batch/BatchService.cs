@@ -467,11 +467,17 @@ public sealed class BatchService
         var current = new DirectoryInfo(directory);
         while (current is not null)
         {
-            if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
+            if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0
+                && !IsMacOsTempAlias(current))
                 throw new IOException($"Batch output cannot use a symbolic link: {current.FullName}");
             current = current.Parent;
         }
     }
+
+    // macOS places temporary directories under /var/folders or /tmp, both rooted in /private.
+    private static bool IsMacOsTempAlias(DirectoryInfo directory) =>
+        OperatingSystem.IsMacOS() && directory.FullName is "/var" or "/tmp"
+        && directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName == "/private" + directory.FullName;
 
     private static void RejectLink(string path)
     {
