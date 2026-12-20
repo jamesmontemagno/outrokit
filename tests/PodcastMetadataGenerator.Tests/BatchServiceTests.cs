@@ -159,6 +159,42 @@ public sealed class BatchServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task TranscriptChangedDuringApprovalIsNotSentToAi()
+    {
+        var request = Request(Input("episode.mp4")) with { GenerateMetadata = true };
+        var preview = await new BatchService().PreviewAsync(request);
+        var transcript = Path.Combine(preview.Items[0].OutputDirectory, "transcript.srt");
+        var stages = new FakeStages();
+        var service = new BatchService(stages, new FakeGenerator(), async (_, ct) =>
+        {
+            await File.WriteAllTextAsync(transcript, "unapproved replacement", ct);
+            return true;
+        });
+
+        var run = await service.RunAsync(request, preview);
+        Assert.Equal(BatchItemStatus.Failed, run.Items[0].Status);
+        Assert.Equal(0, stages.Generations);
+        Assert.Equal(0, stages.Exports);
+        Assert.Equal("unapproved replacement", await File.ReadAllTextAsync(transcript));
+    }
+
+    [Fact]
+    public async Task MetadataSetupFailureIsRetryableAndCompletedWorkNeedsNoGenerator()
+    {
+        var request = Request(Input("episode.mp4")) with { GenerateMetadata = true };
+        var stages = new FakeStages { OnGenerate = () => throw new InvalidOperationException("Offline") };
+        var service = new BatchService(stages, new FakeGenerator(), (_, _) => Task.FromResult(true));
+        Assert.Equal(BatchItemStatus.Failed, (await service.RunAsync(request)).Items[0].Status);
+        stages.OnGenerate = null;
+        var retry = await service.RunAsync(request with { RetryFailedOnly = true });
+        Assert.Equal(BatchItemStatus.Succeeded, retry.Items[0].Status);
+        var offline = await new BatchService(stages).RunAsync(request);
+        Assert.Equal(BatchItemStatus.Succeeded, offline.Items[0].Status);
+        Assert.Equal(1, stages.Transcriptions);
+        Assert.Equal(2, stages.Generations);
+    }
+
+    [Fact]
     public async Task PermissionCancellationRequiresExplicitRetry()
     {
         var input = Input("episode.srt");

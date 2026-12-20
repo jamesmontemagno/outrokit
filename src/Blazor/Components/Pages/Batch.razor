@@ -1,7 +1,6 @@
 @page "/batch"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @implements IDisposable
-@using System.Text.Json
 @using PodcastMetadataGenerator.Core.Batch
 @inject AppSettings Settings
 
@@ -141,8 +140,7 @@
             var output = _outputDirectory.Trim();
             var kind = _kind;
             var burn = kind == "Video" && _burnCaptions;
-            var settings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(Settings))
-                ?? throw new InvalidOperationException("Could not copy the current settings.");
+            var settings = SettingsService.CreatePersistedCopy(Settings);
             var inputs = await Task.Run(() => Directory.EnumerateFiles(input)
                 .Where(path => MatchesKind(path, kind)).Order(StringComparer.Ordinal).ToArray());
             if (inputs.Length == 0)

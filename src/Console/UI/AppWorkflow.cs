@@ -160,7 +160,7 @@ public class AppWorkflow
 
             var burn = kind == "Video" && AnsiConsole.Confirm("Burn captions into each video?", defaultValue: false);
             var metadata = AnsiConsole.Confirm("Generate AI title suggestions for each episode?", defaultValue: false);
-            var request = new BatchRequest(inputs, outputDirectory, _settings, burn, metadata);
+            var request = new BatchRequest(inputs, outputDirectory, SettingsService.CreatePersistedCopy(_settings), burn, metadata);
             var service = new BatchService();
 
             while (true)
@@ -222,6 +222,9 @@ public class AppWorkflow
         bool cancelled;
         try
         {
+            await using var generator = request.GenerateMetadata
+                ? new MetadataGenerator(SettingsService.CreatePersistedCopy(request.Settings), RequestPermissionAsync, disableTools: true)
+                : null;
             cancelled = await ConsoleCancellation.RunAsync(async cancellationToken =>
             {
                 foreach (var (item, index) in preview.Items.Select((item, index) => (item, index)))
@@ -253,21 +256,11 @@ public class AppWorkflow
                             skipped++;
                             continue;
                         }
-                        try
-                        {
-                            await EnsureGeneratorInitializedAsync();
-                        }
-                        catch (Exception ex)
-                        {
-                            failed++;
-                            ConsoleUI.ShowError($"Could not initialize Copilot for {item.InputPath}: {ex.Message}");
-                            continue;
-                        }
                     }
 
                     var updates = new ConcurrentQueue<BatchProgress>();
                     var service = new BatchService(
-                        metadataGenerator: request.GenerateMetadata ? _generator : null,
+                        metadataGenerator: generator,
                         approveMetadata: (path, _) => Task.FromResult(approved && path == item.InputPath),
                         progress: new InlineProgress<BatchProgress>(updates.Enqueue));
                     var runTask = Task.Run(() => service.RunAsync(

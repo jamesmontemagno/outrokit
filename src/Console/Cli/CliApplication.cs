@@ -436,7 +436,7 @@ public sealed class CliApplication
             var manifest = await ReadBatchManifestAsync(parse.GetValue(previewManifest), token);
             if (parse.GetValue(previewRetryPendingMetadata) && !parse.GetValue(previewGenerateMetadata))
                 throw new ArgumentException("--retry-pending-metadata requires --generate-metadata.");
-            var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, settings,
+            var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, SettingsService.CreatePersistedCopy(settings),
                 parse.GetValue(previewBurnCaptions), parse.GetValue(previewGenerateMetadata),
                 parse.GetValue(previewRetryFailedOnly), parse.GetValue(previewRetryPendingMetadata));
             var preview = await new BatchService().PreviewAsync(request, token);
@@ -500,7 +500,7 @@ public sealed class CliApplication
             var manifestPath = ExistingFile(parse.GetValue(runManifest));
             var manifest = await ReadBatchManifestAsync(manifestPath, token);
             var generateMetadata = parse.GetValue(runGenerateMetadata);
-            var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, settings,
+            var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, SettingsService.CreatePersistedCopy(settings),
                 parse.GetValue(runBurnCaptions), generateMetadata, parse.GetValue(retryFailedOnly),
                 parse.GetValue(retryPendingMetadata));
             var service = new BatchService();
@@ -551,7 +551,7 @@ public sealed class CliApplication
                 if (generateMetadata)
                 {
                     gate = new CliPermissionGate(approvedPermissionIds, batchCancellation, deniedPermissionIds);
-                    generator = _generatorFactory(settings, (permission, invocation) =>
+                    generator = _generatorFactory(SettingsService.CreatePersistedCopy(request.Settings), (permission, invocation) =>
                         gate.DecideAsync(permission, invocation, requestPermission));
                 }
 

@@ -180,7 +180,16 @@ public sealed class BatchService
                     finally { if (owned) CleanupStaged("captions", partial); }
                 });
             }
-            var transcript = validateOnly ? null : await new TranscriptParser(request.Settings).ParseAsync(transcriptPath);
+            async Task<Transcript> ReadVerifiedTranscriptAsync()
+            {
+                RejectLink(transcriptPath);
+                var bytes = await File.ReadAllBytesAsync(transcriptPath, ct);
+                if (manifest.Stages["transcription"].Outputs is not [var expected]
+                    || Convert.ToHexString(SHA256.HashData(bytes)) != expected)
+                    throw new IOException("The transcript changed after transcription; refusing to use it.");
+                return new TranscriptParser(request.Settings).ParseContent(transcriptPath, Encoding.UTF8.GetString(bytes));
+            }
+
             var metadataPath = Path.Combine(item.OutputDirectory, "metadata.json");
             if (request.GenerateMetadata)
             {
@@ -190,7 +199,9 @@ public sealed class BatchService
                         throw new InvalidOperationException("Metadata generation requires a generator and explicit approval.");
                     if (!await _approveMetadata(item.InputPath, ct))
                         throw new InvalidOperationException("Metadata generation was not approved.");
-                    var titles = await _stages.GenerateTitlesAsync(transcript!, request.Settings, _metadataGenerator, ct);
+                    await VerifyInputsAsync();
+                    var transcript = await ReadVerifiedTranscriptAsync();
+                    var titles = await _stages.GenerateTitlesAsync(transcript, request.Settings, _metadataGenerator, ct);
                     metadataCallReturned = true;
                     var partial = Path.Combine(item.OutputDirectory, $".batch-{Guid.NewGuid():N}.partial");
                     var owned = false;
@@ -206,6 +217,7 @@ public sealed class BatchService
             var exportDirectory = Path.Combine(item.OutputDirectory, "export");
             await StageAsync("export", [exportDirectory], async () =>
             {
+                var transcript = await ReadVerifiedTranscriptAsync();
                 var result = new GenerationResult();
                 if (request.GenerateMetadata)
                 {
@@ -221,7 +233,7 @@ public sealed class BatchService
                     Directory.CreateDirectory(staging);
                     RejectLink(staging);
                     owned = true;
-                    await _stages.ExportAsync(staging, transcript!, result, request.Settings, ct);
+                    await _stages.ExportAsync(staging, transcript, result, request.Settings, ct);
                     ct.ThrowIfCancellationRequested();
                     await PublishAsync("export", staging, exportDirectory);
                 }
@@ -307,6 +319,8 @@ public sealed class BatchService
             {
                 await execute();
                 var outputs = await FingerprintOutputsAsync(paths, CancellationToken.None);
+                if (!outputs.SequenceEqual(manifest.Stages[name].Outputs))
+                    throw new IOException($"The {name} output changed during publication.");
                 manifest.Stages[name] = new BatchStageManifest { Status = "succeeded", Outputs = outputs };
                 await SaveManifestAsync(item.ManifestPath, manifest);
                 _progress?.Report(new(item.InputPath, name, "succeeded"));

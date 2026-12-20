@@ -234,6 +234,41 @@ public sealed class CliApplicationTests : IDisposable
     }
 
     [Fact]
+    public async Task Batch_model_fallback_keeps_approved_settings_and_excludes_previous_episode_context()
+    {
+        Write("settings.json", """{"Model":"requested","EpisodeContext":"previous guest"}""");
+        var first = Write("first.srt", "1\n00:00:00,000 --> 00:00:02,000\nFirst\n");
+        var second = Write("second.srt", "1\n00:00:00,000 --> 00:00:02,000\nSecond\n");
+        var manifest = WriteBatchManifest("batch.json", [first, second], Path.Combine(_directory, "output"));
+        var calls = 0;
+        var app = new CliApplication((settings, _) => new FakeGenerator
+        {
+            Permission = () =>
+            {
+                Assert.Null(settings.EpisodeContext);
+                settings.Model = "fallback";
+                calls++;
+                return Task.FromResult(true);
+            }
+        });
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var preview = await Run(["batch", "preview", manifest, "--generate-metadata"]);
+            var token = preview.Json.GetProperty("result").GetProperty("preview").GetProperty("approvalToken").GetString()!;
+            var run = await Run(["batch", "run", manifest, "--generate-metadata", "--execute",
+                "--approval-token", token, "--approve-metadata", first, second], app);
+            Assert.True(run.ExitCode == 0, run.Json.ToString());
+            foreach (var item in run.Json.GetProperty("result").GetProperty("run").GetProperty("items").EnumerateArray())
+            {
+                var export = Path.Combine(item.GetProperty("outputDirectory").GetString()!, "export", "transcript_manifest.json");
+                Assert.DoesNotContain("previous guest", await File.ReadAllTextAsync(export));
+            }
+            Assert.Equal(2, calls);
+        }
+    }
+
+    [Fact]
     public async Task Pending_batch_permission_halts_queue_and_returns_permission_id()
     {
         var first = Write("first.srt", "1\n00:00:00,000 --> 00:00:02,000\nFirst episode\n");
