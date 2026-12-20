@@ -56,6 +56,58 @@ public sealed class BatchServiceTests : IDisposable
         await File.WriteAllTextAsync(bad, "fixed");
         var retry = await service.RunAsync(request with { RetryFailedOnly = true });
         Assert.Equal([BatchItemStatus.Succeeded, BatchItemStatus.Skipped], retry.Items.Select(i => i.Status));
+
+        await File.WriteAllTextAsync(bad, "another edit");
+        var again = await service.RunAsync(request with { RetryFailedOnly = true });
+        Assert.Equal(BatchItemStatus.Skipped, again.Items[0].Status);
+        Assert.False(Directory.Exists(again.Items[0].OutputDirectory));
+        Assert.Equal(3, stages.Transcriptions);
+    }
+
+    [Fact]
+    public async Task UnreadableInputIsRecordedAndCanBeRetriedAfterUnlock()
+    {
+        var input = Input("locked.srt");
+        var stages = new FakeStages();
+        var service = new BatchService(stages);
+        var request = Request(input);
+        await using (var locked = File.Open(input, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var preview = await service.PreviewAsync(request);
+            var failed = await service.RunAsync(request, preview);
+            Assert.Equal(BatchItemStatus.Failed, failed.Items[0].Status);
+            var manifest = JsonNode.Parse(await File.ReadAllTextAsync(preview.Items[0].ManifestPath))!;
+            Assert.Equal("unreadable", manifest["InputFingerprint"]!.GetValue<string>());
+            Assert.Equal("failed", manifest["Status"]!.GetValue<string>());
+            Assert.Equal(0, stages.Transcriptions);
+        }
+
+        var retry = await service.RunAsync(request with { RetryFailedOnly = true });
+        Assert.Equal(BatchItemStatus.Succeeded, retry.Items[0].Status);
+        Assert.Equal(1, stages.Transcriptions);
+    }
+
+    [Theory]
+    [InlineData("transcript.srt")]
+    [InlineData("captioned.mp4")]
+    [InlineData("metadata.json")]
+    [InlineData("export/result.txt")]
+    public async Task RetryFailedChecksAllCompletedOutputsWithoutRepeatingWork(string relativePath)
+    {
+        var stages = new FakeStages();
+        var service = new BatchService(stages, new FakeGenerator(), (_, _) => Task.FromResult(true));
+        var request = Request(Input("episode.mp4")) with { BurnCaptions = true, GenerateMetadata = true };
+        var first = await service.RunAsync(request);
+        Assert.Equal(BatchItemStatus.Succeeded, first.Items[0].Status);
+        var output = Path.Combine(first.Items[0].OutputDirectory, relativePath);
+        await File.WriteAllTextAsync(output, "user edits");
+
+        var retry = await service.RunAsync(request with { RetryFailedOnly = true });
+        Assert.Equal(BatchItemStatus.Failed, retry.Items[0].Status);
+        Assert.Equal("user edits", await File.ReadAllTextAsync(output));
+        Assert.Equal(1, stages.Transcriptions);
+        Assert.Equal(1, stages.Generations);
+        Assert.Equal(1, stages.Exports);
     }
 
     [Fact]

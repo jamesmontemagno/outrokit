@@ -181,6 +181,14 @@ public sealed class CliApplicationTests : IDisposable
             .GetProperty("items").EnumerateArray());
         Assert.Equal("Skipped", retriedItem.GetProperty("status").GetString());
 
+        var export = Path.Combine(firstItem.GetProperty("outputDirectory").GetString()!, "export");
+        Directory.Delete(export, recursive: true);
+        var missing = await Run(["batch", "run", manifest, "--execute", "--retry-failed-only",
+            "--approval-token", retryApproval]);
+        Assert.Equal(1, missing.ExitCode);
+        Assert.Equal("batch_incomplete", missing.Json.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(Directory.Exists(export));
+
         var overwrite = await Run(["batch", "run", manifest, "--execute", "--overwrite"]);
         Assert.Equal(2, overwrite.ExitCode);
         Assert.Equal("invalid_arguments", overwrite.Json.GetProperty("error").GetProperty("code").GetString());

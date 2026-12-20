@@ -60,9 +60,7 @@ public sealed class BatchService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = Path.GetFullPath(input);
-            string fingerprint;
-            try { fingerprint = File.Exists(path) ? await HashFileAsync(path, cancellationToken) : "missing"; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { fingerprint = "unreadable"; }
+            var fingerprint = await InputFingerprintAsync(path, cancellationToken);
             var key = HashText(JsonSerializer.Serialize(new { path, fingerprint, settings }));
             var directory = Path.Combine(root, $"{SafeName(path)}-{key}");
             items.Add(new BatchItemPreview(path, directory, Path.Combine(directory, "batch-manifest.json")));
@@ -130,7 +128,7 @@ public sealed class BatchService
         await using var itemLock = new FileStream(Path.Combine(item.OutputDirectory, ".batch.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var settingsFingerprint = await SettingsFingerprintAsync(request, ct);
-        var inputFingerprint = File.Exists(item.InputPath) ? await HashFileAsync(item.InputPath, ct) : "missing";
+        var inputFingerprint = await InputFingerprintAsync(item.InputPath, ct);
         var manifest = File.Exists(item.ManifestPath)
             ? JsonSerializer.Deserialize<BatchManifest>(await File.ReadAllTextAsync(item.ManifestPath, ct), JsonOptions)
                 ?? throw new InvalidDataException("Invalid batch manifest.")
@@ -138,13 +136,15 @@ public sealed class BatchService
         if (!string.Equals(manifest.InputPath, item.InputPath, StringComparison.Ordinal)
             || manifest.InputFingerprint != inputFingerprint || manifest.SettingsFingerprint != settingsFingerprint)
             throw new InvalidDataException("Batch manifest does not match the input and settings.");
-        if (request.RetryFailedOnly && File.Exists(item.ManifestPath) && manifest.Status != "failed")
-            return Result(BatchItemStatus.Skipped, manifest.Status == "succeeded"
-                ? null : "This item is incomplete; run the batch normally to resume it.");
+        var validateOnly = request.RetryFailedOnly && manifest.Status == "succeeded";
+        if (request.RetryFailedOnly && File.Exists(item.ManifestPath) && manifest.Status != "failed" && !validateOnly)
+            return Result(BatchItemStatus.Skipped, "This item is incomplete; run the batch normally to resume it.");
         var metadataCallReturned = false;
         try
         {
-            if (!File.Exists(item.InputPath))
+            if (inputFingerprint == "unreadable")
+                throw new IOException($"Cannot read input file: {item.InputPath}");
+            if (inputFingerprint == "missing")
                 throw new FileNotFoundException("Input file not found.", item.InputPath);
             await VerifyInputsAsync();
             var transcriptPath = Path.Combine(item.OutputDirectory, "transcript.srt");
@@ -180,7 +180,7 @@ public sealed class BatchService
                     finally { if (owned) CleanupStaged("captions", partial); }
                 });
             }
-            var transcript = await new TranscriptParser(request.Settings).ParseAsync(transcriptPath);
+            var transcript = validateOnly ? null : await new TranscriptParser(request.Settings).ParseAsync(transcriptPath);
             var metadataPath = Path.Combine(item.OutputDirectory, "metadata.json");
             if (request.GenerateMetadata)
             {
@@ -190,7 +190,7 @@ public sealed class BatchService
                         throw new InvalidOperationException("Metadata generation requires a generator and explicit approval.");
                     if (!await _approveMetadata(item.InputPath, ct))
                         throw new InvalidOperationException("Metadata generation was not approved.");
-                    var titles = await _stages.GenerateTitlesAsync(transcript, request.Settings, _metadataGenerator, ct);
+                    var titles = await _stages.GenerateTitlesAsync(transcript!, request.Settings, _metadataGenerator, ct);
                     metadataCallReturned = true;
                     var partial = Path.Combine(item.OutputDirectory, $".batch-{Guid.NewGuid():N}.partial");
                     var owned = false;
@@ -221,13 +221,15 @@ public sealed class BatchService
                     Directory.CreateDirectory(staging);
                     RejectLink(staging);
                     owned = true;
-                    await _stages.ExportAsync(staging, transcript, result, request.Settings, ct);
+                    await _stages.ExportAsync(staging, transcript!, result, request.Settings, ct);
                     ct.ThrowIfCancellationRequested();
                     await PublishAsync("export", staging, exportDirectory);
                 }
                 finally { if (owned) CleanupStaged("export", staging); }
             });
             await VerifyInputsAsync();
+            if (validateOnly)
+                return Result(BatchItemStatus.Skipped);
             manifest.Status = "succeeded";
             manifest.Error = null;
             await SaveManifestAsync(item.ManifestPath, manifest);
@@ -261,6 +263,8 @@ public sealed class BatchService
                     throw new IOException($"Completed {name} outputs have changed or are missing; refusing to overwrite them.");
                 return;
             }
+            if (validateOnly)
+                throw new InvalidDataException($"Completed batch is missing a successful {name} stage.");
             if (previous?.Status == "prepared")
             {
                 var stagedName = previous.StagedName;
@@ -367,6 +371,12 @@ public sealed class BatchService
         return outputs;
     }
 
+    private static async Task<string> InputFingerprintAsync(string path, CancellationToken ct)
+    {
+        try { return File.Exists(path) ? await HashFileAsync(path, ct) : "missing"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "unreadable"; }
+    }
+
     private static async Task<string> HashFileAsync(string path, CancellationToken ct)
     {
         await using var stream = File.OpenRead(path);
@@ -446,6 +456,8 @@ public sealed class BatchService
         if (!Directory.Exists(root)) return false;
         EnsureNoDirectoryLinks(root);
         var settings = await SettingsFingerprintAsync(request, ct);
+        var latest = DateTime.MinValue;
+        var failed = false;
         foreach (var directory in Directory.EnumerateDirectories(root))
         {
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) continue;
@@ -454,12 +466,18 @@ public sealed class BatchService
             try
             {
                 var existing = JsonSerializer.Deserialize<BatchManifest>(await File.ReadAllTextAsync(path, ct), JsonOptions);
-                if (existing?.Status == "failed" && existing.InputPath == item.InputPath && existing.SettingsFingerprint == settings)
-                    return true;
+                if (existing?.InputPath != item.InputPath || existing.SettingsFingerprint != settings) continue;
+                // A repaired input gets a new directory. Don't retry a failure superseded by that run.
+                var modified = File.GetLastWriteTimeUtc(path);
+                if (modified > latest || (modified == latest && existing.Status != "failed"))
+                {
+                    latest = modified;
+                    failed = existing.Status == "failed";
+                }
             }
             catch (JsonException) { }
         }
-        return false;
+        return failed;
     }
 
     private static void EnsureNoDirectoryLinks(string directory)
