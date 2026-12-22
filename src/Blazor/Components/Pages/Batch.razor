@@ -1,0 +1,252 @@
+@page "/batch"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IDisposable
+@using PodcastMetadataGenerator.Core.Batch
+@inject AppSettings Settings
+
+<PageTitle>Batch</PageTitle>
+
+<h1>📚 Batch processing</h1>
+<p>Preview a folder on this server, then process its files one at a time. No files are uploaded to the browser or sent to AI.</p>
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">
+        @_error
+        <button type="button" class="btn-close float-end" aria-label="Dismiss error" @onclick="() => _error = null"></button>
+    </div>
+}
+
+<div class="card mb-3">
+    <div class="card-header"><h5 class="mb-0">1. Choose folders and files</h5></div>
+    <div class="card-body">
+        <div class="mb-3">
+            <label for="batchInput" class="form-label">Input folder on this server</label>
+            <input id="batchInput" class="form-control" @bind="_inputDirectory" disabled="@_busy" />
+        </div>
+        <div class="mb-3">
+            <label for="batchOutput" class="form-label">Output folder on this server</label>
+            <input id="batchOutput" class="form-control" @bind="_outputDirectory" disabled="@_busy" />
+        </div>
+        <div class="mb-3">
+            <label for="batchKind" class="form-label">Files to process</label>
+            <select id="batchKind" class="form-select" @bind="_kind" disabled="@_busy">
+                <option value="Video">Video</option>
+                <option value="Audio">Audio</option>
+                <option value="Transcripts">SRT transcripts</option>
+            </select>
+        </div>
+        @if (_kind == "Video")
+        {
+            <div class="form-check mb-3">
+                <input id="batchCaptions" class="form-check-input" type="checkbox" @bind="_burnCaptions" disabled="@_busy" />
+                <label for="batchCaptions" class="form-check-label">Burn captions into each video</label>
+            </div>
+        }
+        <button class="btn btn-outline-primary" @onclick="PreviewAsync" disabled="@_busy">Preview folder</button>
+    </div>
+</div>
+
+@if (_preview is not null)
+{
+    <div class="card mb-3">
+        <div class="card-header"><h5 class="mb-0">2. Review and approve</h5></div>
+        <div class="card-body">
+            <p>
+                @(_previewKind == "Transcripts" ? "Read SRT transcripts and export subtitles." : "Transcribe media locally and export subtitles.")
+                @if (_request!.BurnCaptions) { <span>Burn captions into each video.</span> }
+                Existing outputs are not overwritten. Completed stages can be resumed with the same files and settings.
+            </p>
+            @if (!PreviewMatchesForm)
+            {
+                <div class="alert alert-warning">The selection changed. Preview the folder again before running.</div>
+            }
+            <div class="table-responsive">
+                <table class="table table-sm">
+                    <thead><tr><th>Input</th><th>Output folder</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var row in _rows)
+                        {
+                            <tr>
+                                <td>@row.Item.InputPath</td>
+                                <td>@row.Item.OutputDirectory</td>
+                                <td>
+                                    @row.Status
+                                    @if (row.Error is not null) { <div class="text-danger" role="alert">@row.Error</div> }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (!_busy)
+            {
+                <div class="d-flex flex-wrap gap-2">
+                    <button class="btn btn-primary" @onclick="() => RunAsync(false)" disabled="@(!PreviewMatchesForm)">Approve and run or resume</button>
+                    <button class="btn btn-outline-primary" @onclick="() => RunAsync(true)" disabled="@(!PreviewMatchesForm)">Approve and retry failed only</button>
+                </div>
+            }
+            else if (_running)
+            {
+                <div class="d-flex flex-wrap gap-2">
+                    <button class="btn btn-outline-secondary" @onclick="Pause" disabled="@_pauseRequested">Pause after current file</button>
+                    <button class="btn btn-outline-danger" @onclick="Cancel" disabled="@(_cancellation?.IsCancellationRequested == true)">Cancel current run</button>
+                </div>
+            }
+            @if (_message is not null)
+            {
+                <p class="mt-3 mb-0" role="status">@_message</p>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private string _inputDirectory = "";
+    private string _outputDirectory = "";
+    private string _kind = "Video";
+    private bool _burnCaptions;
+    private string? _previewInput;
+    private string? _previewOutput;
+    private string? _previewKind;
+    private bool _previewBurn;
+    private BatchRequest? _request;
+    private BatchPreview? _preview;
+    private readonly List<BatchRow> _rows = [];
+    private string? _error;
+    private string? _message;
+    private bool _busy;
+    private bool _running;
+    private bool _pauseRequested;
+    private bool _disposed;
+    private CancellationTokenSource? _cancellation;
+
+    private bool PreviewMatchesForm =>
+        _preview is not null && _inputDirectory == _previewInput && _outputDirectory == _previewOutput
+        && _kind == _previewKind && (_kind == "Video" && _burnCaptions) == _previewBurn;
+
+    private async Task PreviewAsync()
+    {
+        _busy = true;
+        _error = _message = null;
+        _preview = null;
+        _request = null;
+        _rows.Clear();
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_inputDirectory) || string.IsNullOrWhiteSpace(_outputDirectory))
+                throw new InvalidOperationException("Enter both an input and an output folder.");
+            var input = _inputDirectory.Trim();
+            var output = _outputDirectory.Trim();
+            var kind = _kind;
+            var burn = kind == "Video" && _burnCaptions;
+            var settings = SettingsService.CreatePersistedCopy(Settings);
+            var inputs = await Task.Run(() => Directory.EnumerateFiles(input)
+                .Where(path => MatchesKind(path, kind)).Order(StringComparer.Ordinal).ToArray());
+            if (inputs.Length == 0)
+                throw new InvalidOperationException("No matching files were found in the input folder.");
+            var request = new BatchRequest(inputs, output, settings, BurnCaptions: burn);
+            var preview = await Task.Run(() => new BatchService().PreviewAsync(request));
+            _request = request;
+            _preview = preview;
+            _previewInput = _inputDirectory;
+            _previewOutput = _outputDirectory;
+            _previewKind = kind;
+            _previewBurn = burn;
+            _rows.AddRange(preview.Items.Select(item => new BatchRow(item)));
+        }
+        catch (Exception ex)
+        {
+            _error = $"Could not preview the folder: {ex.Message}";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RunAsync(bool retryFailedOnly)
+    {
+        if (_busy || !PreviewMatchesForm || _request is null) return;
+        _busy = _running = true;
+        _pauseRequested = false;
+        _error = null;
+        _message = "Processing sequentially.";
+        _cancellation = new CancellationTokenSource();
+        var token = _cancellation.Token;
+        foreach (var row in _rows) { row.Status = "Waiting"; row.Error = null; }
+        try
+        {
+            for (var index = 0; index < _rows.Count; index++)
+            {
+                if (token.IsCancellationRequested || _pauseRequested) break;
+                var row = _rows[index];
+                _message = $"Processing file {index + 1} of {_rows.Count}.";
+                row.Status = "Starting";
+                StateHasChanged();
+                var request = _request with { Inputs = [row.Item.InputPath], RetryFailedOnly = retryFailedOnly };
+                row.IsRunning = true;
+                var progress = new Progress<BatchProgress>(update =>
+                {
+                    if (!_disposed && row.IsRunning) { row.Status = $"{update.Stage}: {update.Status}"; StateHasChanged(); }
+                });
+                var service = new BatchService(progress: progress);
+                BatchRunResult result;
+                try
+                {
+                    result = await Task.Run(() => service.RunAsync(request, new BatchPreview([row.Item]), token), token);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    row.Status = "Not run";
+                    row.Error = ex.Message;
+                    continue;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    row.Status = "Cancelled";
+                    throw;
+                }
+                finally { row.IsRunning = false; }
+                if (result.Items.Count > 0)
+                {
+                    var item = result.Items[0];
+                    row.Status = item.Status.ToString();
+                    row.Error = item.Error;
+                }
+                if (result.Cancelled) { row.Status = "Cancelled"; break; }
+            }
+            _message = token.IsCancellationRequested ? "Cancelled. Resume to continue unfinished work."
+                : _pauseRequested ? "Paused after the current file. Resume to continue."
+                : "Batch finished. Check individual files for errors.";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _message = "Cancelled. Resume to continue unfinished work.";
+        }
+        catch (Exception ex) { _error = $"Batch stopped: {ex.Message}"; }
+        finally
+        {
+            _cancellation.Dispose();
+            _cancellation = null;
+            _running = _busy = false;
+        }
+    }
+
+    private void Pause() { _pauseRequested = true; _message = "Pausing after the current file."; }
+    private void Cancel() { _cancellation?.Cancel(); _message = "Cancelling the current run."; }
+    public void Dispose() { _disposed = true; _cancellation?.Cancel(); }
+
+    private static bool MatchesKind(string path, string kind) => kind switch
+    {
+        "Video" => MediaTranscriptService.HasVideoExtension(path),
+        "Audio" => MediaTranscriptService.HasAudioExtension(path),
+        "Transcripts" => string.Equals(Path.GetExtension(path), ".srt", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
+
+    private sealed class BatchRow(BatchItemPreview item)
+    {
+        public BatchItemPreview Item { get; } = item;
+        public string Status { get; set; } = "Waiting";
+        public string? Error { get; set; }
+        public bool IsRunning { get; set; }
+    }
+}

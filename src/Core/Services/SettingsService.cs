@@ -104,7 +104,10 @@ public class SettingsService
         File.WriteAllText(_settingsPath, json);
     }
 
-    private static AppSettings CreatePersistedCopy(AppSettings settings) => new()
+    /// <summary>
+    /// Copies reusable preferences without carrying over the current episode's context.
+    /// </summary>
+    public static AppSettings CreatePersistedCopy(AppSettings settings) => new()
     {
         Model = settings.Model,
         FfmpegPath = settings.FfmpegPath,

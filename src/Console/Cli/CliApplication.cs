@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Copilot;
+using PodcastMetadataGenerator.Core.Batch;
 using PodcastMetadataGenerator.Core.Models;
 using PodcastMetadataGenerator.Core.Services;
 
@@ -15,6 +18,9 @@ internal sealed record CliOutcome(object? Result, int ExitCode = 0, CliError? Er
 
 public sealed class CliApplication
 {
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter() }
@@ -397,6 +403,197 @@ public sealed class CliApplication
             return new(new { Model = settings.WhisperModel, ModelPath = Path.GetFullPath(path) });
         });
 
+        var batch = new Command("batch", "Preview or safely process a manifest of media inputs sequentially.");
+        var batchPreview = new Command("preview", "Show planned batch output paths without writing files or calling AI.");
+        var previewManifest = new Argument<string>("manifest")
+        {
+            Description = "JSON file with inputs or inputDirectory, and outputDirectory."
+        };
+        batchPreview.Arguments.Add(previewManifest);
+        var previewBurnCaptions = new Option<bool>("--burn-captions");
+        var previewGenerateMetadata = new Option<bool>("--generate-metadata")
+        {
+            Description = "Opt in to generating titles with AI; preview never calls AI."
+        };
+        var previewRetryFailedOnly = new Option<bool>("--retry-failed-only")
+        {
+            Description = "Preview only inputs whose manifests record failure."
+        };
+        var previewRetryPendingMetadata = new Option<bool>("--retry-pending-metadata")
+        {
+            Description = "Review an interrupted AI call or pending permission before retrying. A retry may incur additional usage."
+        };
+        batchPreview.Options.Add(previewBurnCaptions);
+        batchPreview.Options.Add(previewGenerateMetadata);
+        batchPreview.Options.Add(previewRetryFailedOnly);
+        batchPreview.Options.Add(previewRetryPendingMetadata);
+        batch.Subcommands.Add(batchPreview);
+        root.Subcommands.Add(batch);
+        Register(batchPreview, "batch preview", async (parse, settings, token) =>
+        {
+            if (parse.GetValue(overwrite))
+                throw new ArgumentException("Batch outputs are never overwritten; --overwrite is not supported.");
+            var manifest = await ReadBatchManifestAsync(parse.GetValue(previewManifest), token);
+            if (parse.GetValue(previewRetryPendingMetadata) && !parse.GetValue(previewGenerateMetadata))
+                throw new ArgumentException("--retry-pending-metadata requires --generate-metadata.");
+            var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, SettingsService.CreatePersistedCopy(settings),
+                parse.GetValue(previewBurnCaptions), parse.GetValue(previewGenerateMetadata),
+                parse.GetValue(previewRetryFailedOnly), parse.GetValue(previewRetryPendingMetadata));
+            var preview = await new BatchService().PreviewAsync(request, token);
+            var cliPreview = await CreateCliBatchPreviewAsync(preview, request, token);
+            return new(new { Preview = cliPreview, Executed = false });
+        });
+
+        var batchRun = new Command("run", "Run a reviewed batch; requires --execute and never overwrites existing outputs.");
+        var runManifest = new Argument<string>("manifest") { Description = "The same JSON manifest used with 'batch preview'." };
+        batchRun.Arguments.Add(runManifest);
+        var executeBatch = new Option<bool>("--execute")
+        {
+            Description = "Explicitly approve execution after reviewing 'batch preview'. Without this, only preview is returned."
+        };
+        var approvalToken = new Option<string?>("--approval-token")
+        {
+            Description = "Exact approvalToken returned by the immediately reviewed batch preview."
+        };
+        var runBurnCaptions = new Option<bool>("--burn-captions");
+        var runGenerateMetadata = new Option<bool>("--generate-metadata")
+        {
+            Description = "Explicitly opt in to AI title generation. Requires per-input --approve-metadata paths."
+        };
+        var retryFailedOnly = new Option<bool>("--retry-failed-only")
+        {
+            Description = "Resume the same batch, retrying only items whose manifests record failure."
+        };
+        var retryPendingMetadata = new Option<bool>("--retry-pending-metadata")
+        {
+            Description = "Explicitly retry interrupted AI metadata. The previous call may have reached AI. Approve or deny any pending permission ID."
+        };
+        var metadataApprovals = new Option<string[]>("--approve-metadata")
+        {
+            Description = "Exact input path approved for AI title generation; repeat for each input.",
+            AllowMultipleArgumentsPerToken = true,
+            Arity = ArgumentArity.OneOrMore
+        };
+        var batchPermissionApprovals = new Option<string[]>("--approve-permission")
+        {
+            Description = "One exact Copilot permission ID approved by the user; repeat for distinct requests.",
+            AllowMultipleArgumentsPerToken = true,
+            Arity = ArgumentArity.OneOrMore
+        };
+        var batchPermissionDenials = new Option<string[]>("--deny-permission")
+        {
+            Description = "One exact Copilot permission ID denied by the user; repeat for distinct requests.",
+            AllowMultipleArgumentsPerToken = true,
+            Arity = ArgumentArity.OneOrMore
+        };
+        foreach (var option in new Option[]
+                 {
+                     executeBatch, approvalToken, runBurnCaptions, runGenerateMetadata, retryFailedOnly, retryPendingMetadata, metadataApprovals,
+                     batchPermissionApprovals, batchPermissionDenials
+                 })
+            batchRun.Options.Add(option);
+        batch.Subcommands.Add(batchRun);
+        Register(batchRun, "batch run", async (parse, settings, token) =>
+        {
+            if (parse.GetValue(overwrite))
+                throw new ArgumentException("Batch outputs are never overwritten; --overwrite is not supported.");
+            var manifestPath = ExistingFile(parse.GetValue(runManifest));
+            var manifest = await ReadBatchManifestAsync(manifestPath, token);
+            var generateMetadata = parse.GetValue(runGenerateMetadata);
+            if (parse.GetValue(retryPendingMetadata) && !generateMetadata)
+                throw new ArgumentException("--retry-pending-metadata requires --generate-metadata.");
+            var request = new BatchRequest(manifest.Inputs, manifest.OutputDirectory, SettingsService.CreatePersistedCopy(settings),
+                parse.GetValue(runBurnCaptions), generateMetadata, parse.GetValue(retryFailedOnly),
+                parse.GetValue(retryPendingMetadata));
+            var service = new BatchService();
+            var preview = await service.PreviewAsync(request, token);
+            var cliPreview = await CreateCliBatchPreviewAsync(preview, request, token);
+            if (!parse.GetValue(executeBatch))
+                return new(new { Preview = cliPreview, Executed = false });
+            var providedApprovalToken = parse.GetValue(approvalToken);
+            if (string.IsNullOrWhiteSpace(providedApprovalToken))
+                return new(new { Preview = cliPreview, Executed = false }, 2,
+                    new("approval_required", "Review the preview and pass its approvalToken with --approval-token."));
+            if (!string.Equals(providedApprovalToken, cliPreview.ApprovalToken, StringComparison.Ordinal))
+                return new(new { Preview = cliPreview, Executed = false }, 2,
+                    new("preview_changed", "Inputs, settings, or existing batch status changed since preview; review this preview and approve its new token."));
+
+            var manifestDirectory = Path.GetDirectoryName(manifestPath)!;
+            var approvedMetadataPaths = (parse.GetValue(metadataApprovals) ?? [])
+                .Select(path => Path.GetFullPath(path, manifestDirectory))
+                .ToHashSet(PathComparer);
+            if (generateMetadata)
+            {
+                var requiredPaths = manifest.Inputs.ToHashSet(PathComparer);
+                if (!requiredPaths.SetEquals(approvedMetadataPaths))
+                    throw new ArgumentException("--generate-metadata requires one --approve-metadata entry for every exact input path, with no extras.");
+            }
+            else if (approvedMetadataPaths.Count > 0)
+            {
+                throw new ArgumentException("--approve-metadata requires --generate-metadata.");
+            }
+
+            var approvedPermissionIds = parse.GetValue(batchPermissionApprovals) ?? [];
+            var deniedPermissionIds = parse.GetValue(batchPermissionDenials) ?? [];
+            if (approvedPermissionIds.Intersect(deniedPermissionIds, StringComparer.OrdinalIgnoreCase).Any())
+                throw new ArgumentException("A permission cannot be both approved and denied.");
+            var decisions = approvedPermissionIds.Concat(deniedPermissionIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var interrupted = cliPreview.Items
+                .Where(item => item.MetadataStatus is "permission_required" or "running")
+                .ToDictionary(item => item.InputPath, PathComparer);
+            if (request.RetryPendingMetadata && interrupted.Count == 0)
+                throw new ArgumentException("No interrupted metadata calls are pending in this preview.");
+            if (request.RetryPendingMetadata &&
+                (!decisions.IsSupersetOf(interrupted.Values.Select(item => item.PendingPermissionId).OfType<string>()) ||
+                 !decisions.IsSubsetOf(interrupted.Values.SelectMany(item => item.ReviewedPermissionIds()))))
+                throw new ArgumentException("Approve or deny each pending permission ID. Only IDs in the reviewed preview are allowed.");
+            if (!request.RetryPendingMetadata && decisions.Count != 0)
+                throw new ArgumentException("Batch permission decisions require --retry-pending-metadata.");
+
+            using var batchCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var gate = new CliPermissionGate([], batchCancellation);
+            Task<bool> ApproveMetadataAsync(string input, CancellationToken _)
+            {
+                // A decision belongs to this episode only, even if a different episode requests the same action.
+                var ids = interrupted.GetValueOrDefault(input)?.ReviewedPermissionIds().Where(decisions.Remove).ToArray() ?? [];
+                gate = new CliPermissionGate(approvedPermissionIds.Intersect(ids, StringComparer.OrdinalIgnoreCase),
+                    batchCancellation, deniedPermissionIds.Intersect(ids, StringComparer.OrdinalIgnoreCase));
+                return Task.FromResult(approvedMetadataPaths.Contains(input));
+            }
+
+            IMetadataGenerator? generator = null;
+            try
+            {
+                if (generateMetadata)
+                {
+                    generator = _generatorFactory(SettingsService.CreatePersistedCopy(request.Settings), (permission, invocation) =>
+                        gate.DecideAsync(permission, invocation, requestPermission));
+                }
+
+                var batchService = new BatchService(metadataGenerator: generator,
+                    approveMetadata: generateMetadata ? ApproveMetadataAsync : null,
+                    pendingPermissionId: () => gate.Pending?.Request.Id);
+                var run = await batchService.RunAsync(request, preview, batchCancellation.Token);
+
+                if (gate.Pending is { } pendingPermission)
+                    return new(new { Preview = cliPreview, Run = run, Executed = true },
+                        3, new("permission_required", pendingPermission.Message, pendingPermission.Request));
+                if (run.Cancelled || run.Items.Any(item => item.Status == BatchItemStatus.Cancelled))
+                    return new(new { Preview = cliPreview, Run = run, Executed = true },
+                        130, new("cancelled", "The batch was cancelled or its timeout expired."));
+                if (run.Items.Any(item => item.Status == BatchItemStatus.Failed ||
+                                          item.Status == BatchItemStatus.Skipped && item.Error is not null))
+                    return new(new { Preview = cliPreview, Run = run, Executed = true },
+                        1, new("batch_incomplete", "One or more batch items failed; inspect item statuses and resume or retry."));
+                return new(new { Preview = cliPreview, Run = run, Executed = true });
+            }
+            finally
+            {
+                if (generator is not null)
+                    await generator.DisposeAsync();
+            }
+        });
+
         var parsed = root.Parse(args);
         if (parsed.Errors.Count > 0)
         {
@@ -421,6 +618,202 @@ public sealed class CliApplication
         });
         command.Arguments.Add(input);
         return input;
+    }
+
+    private sealed record ResolvedBatchManifest(IReadOnlyList<string> Inputs, string OutputDirectory);
+    private sealed record BatchManifestFile(string[]? Inputs, string? InputDirectory, string? OutputDirectory);
+    private sealed record CliBatchPreview(
+        IReadOnlyList<CliBatchPreviewItem> Items,
+        IReadOnlyList<string> PlannedStages,
+        CliBatchAiPlan Ai,
+        CliBatchSettings Settings,
+        string ApprovalToken);
+    private sealed record CliBatchPreviewItem(
+        string InputPath,
+        string OutputDirectory,
+        string ManifestPath,
+        string ExistingStatus,
+        string? MetadataStatus,
+        Guid? MetadataAttemptId,
+        string? PendingPermissionId,
+        IReadOnlyList<string>? PriorPermissionIds,
+        string? CaptionedVideoFormat)
+    {
+        public IEnumerable<string> ReviewedPermissionIds()
+        {
+            if (PendingPermissionId is not null) yield return PendingPermissionId;
+            foreach (var id in PriorPermissionIds ?? []) yield return id;
+        }
+    }
+    private sealed record CliBatchAiPlan(
+        bool GenerateMetadata,
+        bool SendsTranscriptToAi,
+        bool RequiresApprovalForEveryInput,
+        string PreviewNetworkActivity,
+        string ExecutionNetworkActivity);
+    private sealed record CliBatchSettings(
+        string WhisperModel,
+        string? WhisperModelPath,
+        string AiModel,
+        bool BurnCaptions,
+        object CaptionStyle,
+        string TranscriptFormat,
+        string ExportFormat);
+
+    private static async Task<ResolvedBatchManifest> ReadBatchManifestAsync(string? manifestPath, CancellationToken token)
+    {
+        var path = ExistingFile(manifestPath);
+        BatchManifestFile? manifest;
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            manifest = await JsonSerializer.DeserializeAsync<BatchManifestFile>(
+                stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }, token);
+        }
+        catch (JsonException exception)
+        {
+            throw new ArgumentException($"Invalid batch manifest JSON: {exception.Message}", exception);
+        }
+
+        var hasInputs = manifest?.Inputs is { Length: > 0 };
+        var hasInputDirectory = !string.IsNullOrWhiteSpace(manifest?.InputDirectory);
+        if (manifest is null || hasInputs == hasInputDirectory || manifest.Inputs is { Length: 0 })
+            throw new ArgumentException("The batch manifest must contain either a non-empty 'inputs' array or an 'inputDirectory', but not both.");
+        if (string.IsNullOrWhiteSpace(manifest.OutputDirectory))
+            throw new ArgumentException("The batch manifest must contain a non-empty 'outputDirectory'.");
+
+        var manifestDirectory = Path.GetDirectoryName(path)!;
+        var outputDirectory = Path.GetFullPath(manifest.OutputDirectory, manifestDirectory);
+        string[] fullInputs;
+        if (hasInputs)
+        {
+            var inputs = manifest.Inputs!;
+            if (inputs.Any(string.IsNullOrWhiteSpace))
+                throw new ArgumentException("Every path in the batch manifest 'inputs' array must be non-empty.");
+            fullInputs = inputs.Select(input => Path.GetFullPath(input, manifestDirectory)).ToArray();
+        }
+        else
+        {
+            var inputDirectory = Path.GetFullPath(manifest.InputDirectory!, manifestDirectory);
+            if (!Directory.Exists(inputDirectory))
+                throw new ArgumentException($"Batch input directory not found: {inputDirectory}");
+            fullInputs = DiscoverBatchInputs(inputDirectory, outputDirectory);
+            if (fullInputs.Length == 0)
+                throw new ArgumentException("The input directory contains no supported audio/video media or .srt transcripts.");
+        }
+        if (fullInputs.Any(input => !IsSupportedBatchInput(input)))
+            throw new ArgumentException("Batch inputs must be supported audio/video media or .srt transcripts.");
+        if (fullInputs.Distinct(PathComparer).Count() != fullInputs.Length)
+            throw new ArgumentException("The batch manifest cannot list the same input more than once.");
+        return new(fullInputs, outputDirectory);
+    }
+
+    private static string[] DiscoverBatchInputs(string inputDirectory, string outputDirectory)
+    {
+        var inputs = new List<string>();
+        // Keep the user's input paths in the preview, but exclude outputs reached through another alias.
+        var relativeOutput = Path.GetRelativePath(CaptionBurnService.ResolvePhysicalPath(inputDirectory),
+            CaptionBurnService.ResolvePhysicalPath(outputDirectory));
+        if (relativeOutput == ".")
+            throw new ArgumentException("The batch outputDirectory cannot be the same as inputDirectory.");
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var directories = new Stack<string>();
+        directories.Push(inputDirectory);
+        while (directories.TryPop(out var directory))
+        {
+            foreach (var file in Directory.EnumerateFiles(directory))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 || !IsSupportedBatchInput(file))
+                    continue;
+                inputs.Add(Path.GetFullPath(file));
+            }
+            foreach (var child in Directory.EnumerateDirectories(directory))
+            {
+                var fullChild = Path.GetFullPath(child);
+                if (string.Equals(Path.GetRelativePath(inputDirectory, fullChild).Normalize(), relativeOutput, comparison) ||
+                    (File.GetAttributes(fullChild) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                directories.Push(fullChild);
+            }
+        }
+        return inputs.Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private static bool IsSupportedBatchInput(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return MediaTranscriptService.HasMediaExtension(path) ||
+               extension.Equals(".srt", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<CliBatchPreview> CreateCliBatchPreviewAsync(
+        BatchPreview preview, BatchRequest request, CancellationToken token)
+    {
+        var items = new List<CliBatchPreviewItem>();
+        foreach (var item in preview.Items)
+        {
+            var state = item.State ?? await BatchService.ReadStateAsync(item.ManifestPath, token);
+            var format = request.BurnCaptions
+                ? CaptionBurnService.GetOutputExtensions(item.InputPath)[0]
+                : null;
+            items.Add(new(item.InputPath, item.OutputDirectory, item.ManifestPath, state.Status,
+                state.MetadataStatus, state.MetadataAttemptId, state.PendingPermissionId, state.PriorPermissionIds, format));
+        }
+
+        var stages = new List<string> { "Local transcription to SRT" };
+        if (request.BurnCaptions)
+            stages.Add("Local captioned-video render");
+        if (request.GenerateMetadata)
+            stages.Add("AI title generation (sends each approved transcript to Copilot)");
+        if (request.RetryPendingMetadata)
+            stages.Add("Retry interrupted AI calls that may already have completed; additional usage is possible");
+        stages.Add(request.GenerateMetadata ? "Local SRT and title export" : "Local SRT export");
+
+        var aiPlan = new CliBatchAiPlan(
+            request.GenerateMetadata,
+            request.GenerateMetadata,
+            request.GenerateMetadata,
+            "None; preview only reads inputs and existing manifests.",
+            request.GenerateMetadata
+                ? "Copilot title generation only for inputs explicitly approved with --approve-metadata; no downloads."
+                : "None expected; selected transcription, captioning, and exports run locally.");
+        var captionStyle = new
+        {
+            Appearance = request.Settings.CaptionAppearance.ToString(),
+            Size = request.Settings.CaptionSize.ToString(),
+            Position = request.Settings.CaptionPosition.ToString()
+        };
+        var settings = new CliBatchSettings(
+            request.Settings.WhisperModel,
+            request.Settings.WhisperModelPath,
+            request.Settings.Model,
+            request.BurnCaptions,
+            captionStyle,
+            ".srt",
+            request.GenerateMetadata ? "SRT + titles" : "SRT");
+        var unsigned = new
+        {
+            Items = items,
+            PlannedStages = stages,
+            Ai = aiPlan,
+            Settings = settings
+        };
+        var tokenText = JsonSerializer.Serialize(new
+        {
+            Preview = unsigned,
+            Request = new
+            {
+                request.Inputs,
+                request.OutputDirectory,
+                request.BurnCaptions,
+                request.GenerateMetadata,
+                request.RetryFailedOnly,
+                request.RetryPendingMetadata,
+                request.Settings
+            }
+        }, JsonOptions);
+        var approvalToken = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tokenText)));
+        return new(items, stages, aiPlan, settings, approvalToken);
     }
 
     private static Option<string?> Output(Command command, bool required = true)

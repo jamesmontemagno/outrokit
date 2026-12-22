@@ -90,7 +90,9 @@ public partial class CaptionBurnService
     /// Follows the symbolic links in a path, one part at a time from the root, so that two routes
     /// to one file come out as the same text. Parts that do not exist yet are kept as written.
     /// </summary>
-    private static string ResolvePhysicalPath(string path, int linksFollowed = 0)
+    public static string ResolvePhysicalPath(string path) => ResolvePhysicalPath(path, 0);
+
+    private static string ResolvePhysicalPath(string path, int linksFollowed)
     {
         // The file system gives up on a chain of links long before this.
         const int maxLinks = 64;

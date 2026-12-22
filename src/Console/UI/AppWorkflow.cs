@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Copilot;
 using Spectre.Console;
 using Spectre.Console.Rendering;
+using PodcastMetadataGenerator.Core.Batch;
 using PodcastMetadataGenerator.Core.Models;
 using PodcastMetadataGenerator.Core.Services;
 
@@ -128,6 +129,199 @@ public class AppWorkflow
         }
     }
     
+    private async Task BatchMenuAsync()
+    {
+        try
+        {
+            var inputDirectory = ConsoleUI.AskDirectoryPathOrCancel("Folder containing episodes");
+            if (inputDirectory is null)
+                return;
+
+            var kind = ConsoleUI.SelectFromList("Choose files to process", new[]
+            {
+                "SRT transcripts", "Video", "Audio", "Cancel"
+            });
+            if (kind == "Cancel")
+                return;
+
+            var inputs = Directory.EnumerateFiles(inputDirectory)
+                .Where(path => IsBatchInput(path, kind))
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            if (inputs.Length == 0)
+            {
+                ConsoleUI.ShowWarning("No matching files were found in that folder.");
+                return;
+            }
+
+            var outputDirectory = ConsoleUI.AskDirectoryPathOrCancel("Folder for batch output");
+            if (outputDirectory is null)
+                return;
+
+            var burn = kind == "Video" && AnsiConsole.Confirm("Burn captions into each video?", defaultValue: false);
+            var metadata = AnsiConsole.Confirm("Generate AI title suggestions for each episode?", defaultValue: false);
+            var request = new BatchRequest(inputs, outputDirectory, SettingsService.CreatePersistedCopy(_settings), burn, metadata);
+            var service = new BatchService();
+
+            while (true)
+            {
+                var preview = await service.PreviewAsync(request);
+                var table = new Table().RoundedBorder().Title("[bold]Batch preview[/]")
+                    .AddColumn("Input").AddColumn("Output folder");
+                foreach (var item in preview.Items)
+                    table.AddRow(Markup.Escape(item.InputPath), Markup.Escape(item.OutputDirectory));
+                AnsiConsole.Write(table);
+                ConsoleUI.ShowInfo(kind == "SRT transcripts"
+                    ? "Read each SRT transcript and export subtitles. Files without readable timed captions will fail."
+                    : "Transcribe each media file locally and export subtitles.");
+                if (burn)
+                    ConsoleUI.ShowInfo("Burn captions into each video.");
+                if (metadata)
+                    ConsoleUI.ShowWarning("AI title generation sends transcript content to Copilot. Each item requires separate approval.");
+                else
+                    ConsoleUI.ShowInfo("No AI title generation or upload is selected.");
+                ConsoleUI.ShowInfo("Existing outputs are not overwritten. Completed stages can be resumed with the same files and settings.");
+
+                var action = ConsoleUI.SelectFromList("Batch action", new[]
+                {
+                    "Run or resume all", "Retry failed only", "Back"
+                });
+                if (action == "Back")
+                    return;
+                var runRequest = request with { RetryFailedOnly = action == "Retry failed only" };
+                if (!AnsiConsole.Confirm("Start this batch?", defaultValue: false))
+                    continue;
+
+                await RunBatchAsync(runRequest, preview);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ConsoleUI.ShowWarning("Batch cancelled.");
+        }
+        catch (Exception ex)
+        {
+            ConsoleUI.ShowError($"Batch failed: {ex.Message}");
+        }
+    }
+
+    internal static bool IsBatchInput(string path, string kind) => kind switch
+    {
+        "Video" => MediaTranscriptService.HasVideoExtension(path),
+        "Audio" => MediaTranscriptService.HasAudioExtension(path),
+        "SRT transcripts" => Path.GetExtension(path).Equals(".srt", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
+
+    private async Task RunBatchAsync(BatchRequest request, BatchPreview preview)
+    {
+        ConsoleUI.ShowInfo("Processing sequentially. Press Ctrl+C to cancel; completed work is retained for resume.");
+        var completed = 0;
+        var failed = 0;
+        var skipped = 0;
+        bool cancelled;
+        try
+        {
+            await using var generator = request.GenerateMetadata
+                ? new MetadataGenerator(SettingsService.CreatePersistedCopy(request.Settings), RequestPermissionAsync, disableTools: true)
+                : null;
+            cancelled = await ConsoleCancellation.RunAsync(async cancellationToken =>
+            {
+                foreach (var (item, index) in preview.Items.Select((item, index) => (item, index)))
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                        return true;
+
+                    ConsoleUI.ShowInfo($"Item {index + 1}/{preview.Items.Count}: {item.InputPath}");
+                    var singleRequest = request with { Inputs = [item.InputPath] };
+                    var current = await new BatchService().PreviewAsync(singleRequest, cancellationToken);
+                    if (current.Items[0] != item)
+                    {
+                        ConsoleUI.ShowWarning("Input, settings or saved progress changed since preview; this item was not run. Preview again.");
+                        failed++;
+                        continue;
+                    }
+
+                    var approved = false;
+                    if (request.GenerateMetadata)
+                    {
+                        var retry = item.State?.MetadataStatus is "running" or "permission_required";
+                        var prompt = retry
+                            ? "The interrupted request may have reached Copilot. Retry AI titles for this episode with possible additional usage?"
+                            : $"Allow sending the transcript for '{Markup.Escape(item.InputPath)}' to Copilot for AI titles if needed?";
+                        approved = AnsiConsole.Confirm(prompt, defaultValue: false);
+                        singleRequest = singleRequest with { RetryPendingMetadata = retry && approved };
+                        if (cancellationToken.IsCancellationRequested)
+                            return true;
+                        if (!approved)
+                        {
+                            ConsoleUI.ShowWarning("Item not run; AI title generation was not approved.");
+                            skipped++;
+                            continue;
+                        }
+                    }
+
+                    var updates = new ConcurrentQueue<BatchProgress>();
+                    var service = new BatchService(
+                        metadataGenerator: generator,
+                        approveMetadata: (path, _) => Task.FromResult(approved && path == item.InputPath),
+                        progress: new InlineProgress<BatchProgress>(updates.Enqueue));
+                    var runTask = Task.Run(() => service.RunAsync(
+                        singleRequest, new BatchPreview([item]), cancellationToken));
+                    try
+                    {
+                        while (!runTask.IsCompleted)
+                        {
+                            while (updates.TryDequeue(out var update))
+                                ConsoleUI.ShowInfo($"{update.Stage}: {update.Status}");
+                            while (_pendingPermissions.TryDequeue(out var pending))
+                                pending.Completion.TrySetResult(PromptForPermission(pending));
+                            await Task.WhenAny(runTask, Task.Delay(100));
+                        }
+                        while (updates.TryDequeue(out var update))
+                            ConsoleUI.ShowInfo($"{update.Stage}: {update.Status}");
+                        var result = await runTask;
+                        foreach (var outcome in result.Items)
+                        {
+                            switch (outcome.Status)
+                            {
+                                case BatchItemStatus.Succeeded:
+                                    completed++;
+                                    ConsoleUI.ShowSuccess($"Completed: {outcome.InputPath} → {outcome.OutputDirectory}");
+                                    break;
+                                case BatchItemStatus.Failed:
+                                    failed++;
+                                    ConsoleUI.ShowError($"Failed: {outcome.InputPath}: {outcome.Error}");
+                                    break;
+                                case BatchItemStatus.Skipped:
+                                    skipped++;
+                                    ConsoleUI.ShowInfo($"Skipped: {outcome.InputPath}");
+                                    break;
+                                case BatchItemStatus.Cancelled:
+                                    ConsoleUI.ShowWarning($"Cancelled: {outcome.InputPath}");
+                                    break;
+                            }
+                        }
+                        if (result.Cancelled)
+                            return true;
+                    }
+                    finally
+                    {
+                        while (_pendingPermissions.TryDequeue(out var pending))
+                            pending.Completion.TrySetResult(PromptForPermission(pending));
+                    }
+                }
+                return false;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+        ConsoleUI.ShowInfo($"Batch {(cancelled ? "cancelled" : "finished")}: {completed} completed, {failed} failed, {skipped} skipped.");
+        ConsoleUI.ShowInfo("Choose Run or resume all to continue unfinished or skipped items; Retry failed only reruns failed items.");
+    }
+
     private async Task MainMenuLoopAsync()
     {
         while (true)
@@ -162,6 +356,7 @@ public class AppWorkflow
                 choices.Add("💾 Save Results");
             }
             
+            choices.Add("📦 Process a Folder");
             choices.Add("🧹 Auto Fix SRT");
             choices.Add("🎵 Replace Audio in Video");
             choices.Add("🔥 Burn Captions into Video");
@@ -211,6 +406,10 @@ public class AppWorkflow
                     await SaveResultsAsync();
                     break;
                     
+                case "📦 Process a Folder":
+                    await BatchMenuAsync();
+                    break;
+
                 case "🧹 Auto Fix SRT":
                     await AutoFixSrtAsync();
                     break;

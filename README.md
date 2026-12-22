@@ -230,6 +230,57 @@ Downloads do not save app preferences. Transcription never implicitly downloads
 a missing model. Local commands do not need Copilot authentication; only metadata
 uses AI and sends transcript content to the configured provider.
 
+### Batch episodes
+
+Choose **Process a Folder** in the console app or **Batch** in the local web
+app, or create a JSON batch request for the CLI:
+
+```json
+{"inputDirectory": "/path/to/episodes", "outputDirectory": "/path/to/batch-output"}
+```
+
+Alternatively, replace `inputDirectory` with an `inputs` array of paths. Relative
+paths are resolved from the request file. Preview the discovered files and output
+folders before approving the run:
+
+```bash
+outrokit batch preview batch.json
+outrokit batch run batch.json --execute --approval-token "<reviewed approvalToken>"
+outrokit batch run batch.json --retry-failed-only
+outrokit batch run batch.json --retry-failed-only --execute --approval-token "<reviewed retry approvalToken>"
+```
+
+Copy `result.preview.approvalToken` from each preview after reviewing it.
+If files, settings, or queue status change, review and approve the new preview.
+Processing is sequential. Ctrl+C cancels the current run; preview again and
+run the same request to reuse completed stages. Each input has an isolated output
+folder and local stage manifest. Retry checks completed outputs too: missing or
+edited files are reported as failures, never silently replaced. Changed inputs,
+settings, or Whisper model produce separate outputs. Inspect the JSON summary
+and exit status for failures. An installed Whisper model and ffmpeg are required
+for media; no model is downloaded automatically.
+
+Add `--burn-captions` to both preview and run to burn captions into videos.
+AI title suggestions are optional: use `--generate-metadata` and approve each
+input with `--approve-metadata <path>`. This sends transcript content to Copilot;
+preview never contacts AI. Batch prompts and exports exclude the previously
+loaded episode's context.
+
+**Interrupted AI calls** may already have reached Copilot. Normal resume never
+repeats them automatically. In the console, confirm the retry for that episode.
+In the CLI, review a new preview with `--generate-metadata --retry-pending-metadata`.
+Only if you accept possible additional usage, run with both flags, the new token,
+and the usual per-input approvals. Check `result.preview.items`:
+
+- `metadataStatus: running` means the outcome is unknown. No permission ID is needed.
+- `metadataStatus: permission_required` means Copilot asked for a decision.
+  Exit code 3 includes the request in `error.details` and earlier results in
+  `result.run.items`. Pass `--approve-permission <id>` or `--deny-permission <id>`
+  for the exact `pendingPermissionId` shown for that episode. If generation
+  asks for multiple permissions, repeat decisions for any `priorPermissionIds`
+  needed on restart. Decisions are never remembered as approvals. Review a
+  fresh preview after each interruption, even if the status looks unchanged.
+
 **Response contract.** Each command emits one JSON object on stdout:
 `{"success":true,"command":"...","result":{...},"error":null}`. Failures set
 `success:false` and provide `error.code`, `error.message`, and optional

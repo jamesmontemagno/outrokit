@@ -24,6 +24,13 @@ public static class WhatsNew
 {
     public static IReadOnlyList<WhatsNewRelease> Releases { get; } =
     [
+        new(Version: null,
+        [
+            new("📂", "Process episodes in a batch",
+                "Preview a folder of episodes and process them in a durable queue from the app or command line. Resume interrupted work and retry failed episodes without starting over."),
+            new("🔎", "Review interrupted AI calls",
+                "In Process a Folder or the batch CLI, decide whether to retry an interrupted title request that may already have reached Copilot. You can approve or deny pending permissions without losing earlier results.")
+        ]),
         new(Version: "2.1.0",
         [
             new("🔌", "Use OutroKit from your agent",

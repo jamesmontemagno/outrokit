@@ -317,6 +317,24 @@ public static class ConsoleUI
         
         return AnsiConsole.Prompt(textPrompt);
     }
+
+    /// <summary>Asks for an existing folder, or returns null when cancelled.</summary>
+    public static string? AskDirectoryPathOrCancel(string prompt)
+    {
+        while (true)
+        {
+            var path = AnsiConsole.Prompt(
+                new TextPrompt<string>($"{prompt} [grey](leave blank to cancel)[/]:").AllowEmpty());
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            path = CleanFilePath(path);
+            if (Directory.Exists(path))
+                return Path.GetFullPath(path);
+
+            ShowError($"Folder not found: {path}");
+        }
+    }
     
     /// <summary>
     /// Prompts for file path with existence validation and file browser option.
