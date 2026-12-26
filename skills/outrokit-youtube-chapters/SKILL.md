@@ -52,8 +52,10 @@ the result data, not the stdout success/error envelope.
 The app checks that there are at least 3 chapters, the first starts at zero,
 markers are ordered and at least 10 seconds apart, the last chapter lasts at
 least 10 seconds, and titles meet the word limit. It also rejects later starts
-that do not appear in the transcript's segment timecodes. These checks cannot
-prove that a start is a meaningful topic boundary; review the content too.
+that do not exactly match transcript cue starts truncated to whole seconds.
+Equivalent representations such as `02:15` and `00:02:15` match; rounded-up
+times and cue ends alone do not. These checks cannot prove that a start is a
+meaningful topic boundary; review the content too.
 
 Prefer major topic transitions over minor tangents. Chapter count settings are
 AI targets; do not add filler chapters to hit a target or confuse those targets
@@ -75,15 +77,17 @@ For an 18-minute video with an opening at `00:00`, recording setup starting at
 ```
 
 A final marker at `17:55` would leave only 5 seconds and must be rejected.
-Review an AI-added `Introduction` at zero rather than assuming it describes
-the opening correctly. Adding text does not guarantee YouTube enables chapters.
+Review the opening title rather than assuming it describes the opening
+correctly. Adding text does not guarantee YouTube enables chapters.
 
 ## Handle results safely
 
-Check exit status and JSON `success` before using `result`. Invalid input or
-chapter publishing checks return exit 2; unsupported AI timecodes return a
-failure rather than an unverified export. Do not silently replace rejected
-markers with invented ones.
+Check exit status and JSON `success` before publishing. Invalid input returns
+exit 2. Failed chapter publishing checks return exit 4 and
+`error.code = "chapter_validation_failed"`. On exit 4, `metadata.chapters`
+is empty. `metadata.chapterReview` contains `draftChapters` and `findings`
+in both `result` and the saved JSON. Use these for review only. Do not
+publish them or silently replace rejected markers with invented ones.
 
 Outputs never overwrite inputs. Existing JSON exports require an explicitly
 approved `--overwrite`. On exit 3, show `error.details.description` to the user;

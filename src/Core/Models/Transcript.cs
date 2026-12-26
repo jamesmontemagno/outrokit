@@ -89,7 +89,7 @@ public class Transcript
     }
     
     /// <summary>
-    /// Gets the transcript with timestamps for chapter generation.
+    /// Gets the transcript with cue start timestamps for chapter generation.
     /// Falls back to raw content if no timestamps available.
     /// </summary>
     public string GetTextWithTimestamps()
@@ -98,18 +98,7 @@ public class Transcript
             return RawContent;
         
         return string.Join("\n", Segments.Select(s =>
-            $"[{s.StartTimeYouTube} - {FormatTimeForYouTube(s.EndTimeMs)}] " +
+            $"[{s.StartTimeYouTube}] " +
             (string.IsNullOrEmpty(s.Speaker) ? s.Text : $"{s.Speaker}: {s.Text}")));
-    }
-    
-    private static string FormatTimeForYouTube(long totalMs)
-    {
-        var hours = totalMs / 3600000;
-        var minutes = (totalMs % 3600000) / 60000;
-        var seconds = (totalMs % 60000) / 1000;
-        
-        if (hours > 0)
-            return $"{hours:D2}:{minutes:D2}:{seconds:D2}";
-        return $"{minutes:D2}:{seconds:D2}";
     }
 }

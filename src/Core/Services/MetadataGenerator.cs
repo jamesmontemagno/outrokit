@@ -23,9 +23,6 @@ public partial class MetadataGenerator : IMetadataGenerator
     [GeneratedRegex(@"^\d+\.\s*", RegexOptions.Multiline)]
     private static partial Regex NumberedListRegex();
     
-    [GeneratedRegex(@"^(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$", RegexOptions.Multiline)]
-    private static partial Regex ChapterLineRegex();
-    
     public MetadataGenerator(
         AppSettings settings,
         Func<PermissionRequest, PermissionInvocation, Task<bool>>? permissionApprovalCallback = null,
@@ -150,36 +147,7 @@ public partial class MetadataGenerator : IMetadataGenerator
             onChunk,
             cancellationToken);
         
-        // Parse chapter response
-        var chapters = new List<Chapter>();
-        var matches = ChapterLineRegex().Matches(response);
-        
-        foreach (Match match in matches)
-        {
-            var timestamp = NormalizeTimestamp(match.Groups[1].Value);
-            var title = match.Groups[2].Value.Trim();
-            
-            if (!string.IsNullOrEmpty(title))
-            {
-                chapters.Add(new Chapter
-                {
-                    Timestamp = timestamp,
-                    Title = title
-                });
-            }
-        }
-        
-        // Ensure first chapter starts at 00:00
-        if (chapters.Count > 0 && chapters[0].Timestamp != "00:00" && chapters[0].Timestamp != "00:00:00")
-        {
-            chapters.Insert(0, new Chapter
-            {
-                Timestamp = "00:00",
-                Title = "Introduction"
-            });
-        }
-        
-        return chapters;
+        return ChapterValidationService.ParseDraft(response);
     }
     
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
@@ -391,18 +359,6 @@ public partial class MetadataGenerator : IMetadataGenerator
     /// <summary>
     /// Normalizes timestamp to MM:SS or HH:MM:SS format.
     /// </summary>
-    private static string NormalizeTimestamp(string timestamp)
-    {
-        var parts = timestamp.Split(':');
-        
-        return parts.Length switch
-        {
-            2 => $"{int.Parse(parts[0]):D2}:{int.Parse(parts[1]):D2}",
-            3 => $"{int.Parse(parts[0]):D2}:{int.Parse(parts[1]):D2}:{int.Parse(parts[2]):D2}",
-            _ => timestamp
-        };
-    }
-    
     public async ValueTask DisposeAsync()
     {
         if (_client != null)

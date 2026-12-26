@@ -113,7 +113,7 @@ public static class PromptTemplates
         return $$"""
             Create chapter markers for this episode from the timestamped transcript below.
             {{contextSection}}
-            Each line shows a time range followed by the speaker and text for that segment.
+            Each line starts with a bracketed cue start already truncated to whole seconds.
             Identify where MAJOR topic shifts occur and create chapters at those points.
 
             IMPORTANT: Be VERY selective - only create chapters for significant topic changes.
@@ -124,9 +124,9 @@ public static class PromptTemplates
             - Only mark MAJOR topic transitions - ignore minor shifts
             - Each chapter should represent 5-10+ minutes of distinct content
             - First chapter MUST start at 00:00 (Introduction/Opening)
-            - For each chapter, use the START timestamp from where the topic begins
-            - Format timestamps as MM:SS or HH:MM:SS
-            - Episode duration is about {{(int)durationSeconds}} seconds; do not emit timestamps beyond that
+            - After the first chapter, copy the exact bracketed start where the topic begins. Do not round, interpolate, or use times mentioned in the transcript text.
+            - Use MM:SS or HH:MM:SS, without the brackets
+            - Keep starts in increasing order, at least 10 seconds apart, and leave at least 10 seconds before the episode ends (about {{(int)durationSeconds}} seconds)
             - Distribute chapters evenly; avoid any gap > 10 minutes between chapters
             - Create descriptive titles (under {{settings.ChapterTitleMaxWords}} words)
 

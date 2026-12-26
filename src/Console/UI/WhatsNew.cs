@@ -26,6 +26,8 @@ public static class WhatsNew
     [
         new(Version: null,
         [
+            new("📑", "Keep metadata when chapters need review",
+                "Equivalent chapter timestamps now match the transcript. If any markers fail checks, review the draft under View Results or in the metadata command's JSON; unverified chapters stay out of publishing output."),
             new("📂", "Process episodes in a batch",
                 "Preview a folder of episodes and process them in a durable queue from the app or command line. Resume interrupted work and retry failed episodes without starting over."),
             new("🔎", "Review interrupted AI calls",

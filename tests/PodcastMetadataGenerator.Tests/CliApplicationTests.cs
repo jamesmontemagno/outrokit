@@ -693,16 +693,78 @@ public sealed class CliApplicationTests : IDisposable
     {
         var input = Write("episode.srt",
             "1\n00:00:00,000 --> 00:02:15,000\nOpening\n\n" +
-            "2\n00:02:15,000 --> 00:10:40,000\nRecording\n\n" +
-            "3\n00:10:40,000 --> 00:18:00,000\nEditing\n");
-        var generator = new FakeGenerator();
+            "2\n00:02:15,999 --> 00:10:40,000\nRecording\n\n" +
+            "3\n01:10:40,500 --> 01:18:00,000\nEditing\n");
+        var generator = new FakeGenerator { ChapterResponse = "0:00 Opening\r\n  00:02:15 Recording\r\n1:10:40 Editing" };
         var result = await Run(["metadata", input, "--artifacts", "Chapters"],
             new CliApplication((_, _) => generator));
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(0, generator.TitleCalls);
         Assert.Empty(generator.DescriptionCalls);
         Assert.Equal(1, generator.ChapterCalls);
-        Assert.Equal(3, result.Json.GetProperty("result").GetProperty("metadata").GetProperty("chapters").GetArrayLength());
+        Assert.Equal("[00:00] Opening\n[02:15] Recording\n[01:10:40] Editing", generator.ChapterPromptTranscript);
+        var metadata = result.Json.GetProperty("result").GetProperty("metadata");
+        Assert.False(metadata.TryGetProperty("chapterReview", out _));
+        Assert.Equal(new[] { "00:00", "02:15", "01:10:40" }, metadata.GetProperty("chapters").EnumerateArray()
+            .Select(chapter => chapter.GetProperty("timestamp").GetString()));
+    }
+
+    [Fact]
+    public async Task Keeps_titles_descriptions_and_rejected_markers_in_a_review_only_export()
+    {
+        var input = Write("episode.srt",
+            "1\n00:00:00,000 --> 00:01:05,123\nOpening\n\n" +
+            "2\n00:02:15,999 --> 00:10:40,000\nRecording\n\n" +
+            "3\n00:10:40,000 --> 00:18:00,000\nEditing\n");
+        var destination = Path.Combine(_directory, "review.json");
+        var generator = new FakeGenerator
+        {
+            ChapterResponse = "00:00 Opening\n01:05 Cue end only\n02:16 Rounded up\n10:40 Editing"
+        };
+        var result = await Run(["metadata", input, "--artifacts", "Titles", "Descriptions", "Chapters",
+                "--lengths", "Short", "--output", destination], new CliApplication((_, _) => generator));
+
+        Assert.Equal(4, result.ExitCode);
+        Assert.False(result.Json.GetProperty("success").GetBoolean());
+        var error = result.Json.GetProperty("error");
+        Assert.Equal("chapter_validation_failed", error.GetProperty("code").GetString());
+        Assert.Contains("not ready to publish", result.Error);
+        var response = result.Json.GetProperty("result");
+        Assert.Equal(destination, Assert.Single(response.GetProperty("savedFiles").EnumerateArray()).GetString());
+        var metadata = response.GetProperty("metadata");
+        Assert.Equal(5, metadata.GetProperty("titles").GetArrayLength());
+        Assert.Equal("Short description", metadata.GetProperty("descriptions").GetProperty("Short").GetString());
+        Assert.Empty(metadata.GetProperty("chapters").EnumerateArray());
+        var review = metadata.GetProperty("chapterReview");
+        Assert.Equal(4, review.GetProperty("draftChapters").GetArrayLength());
+        var findings = review.GetProperty("findings");
+        Assert.Equal<(string?, int, string?)>([("unsupported_timestamp", 2, "01:05"), ("unsupported_timestamp", 3, "02:16")],
+            findings.EnumerateArray().Select(finding => (finding.GetProperty("code").GetString(),
+                finding.GetProperty("chapterNumber").GetInt32(), finding.GetProperty("timestamp").GetString())));
+        Assert.Equal(findings.GetRawText(), error.GetProperty("details").GetRawText());
+        using var saved = JsonDocument.Parse(File.ReadAllText(destination));
+        Assert.Equal(metadata.GetRawText(), saved.RootElement.GetProperty("metadata").GetRawText());
+    }
+
+    [Fact]
+    public async Task Retains_malformed_draft_markers_and_does_not_invent_an_opening()
+    {
+        var input = Write("episode.srt",
+            "1\n00:00:12,000 --> 00:00:18,000\nOpening\n\n" +
+            "2\n00:00:30,000 --> 00:00:55,000\nRecording\n\n" +
+            "3\n00:01:00,000 --> 00:01:30,000\nEditing\n");
+        var generator = new FakeGenerator { ChapterResponse = "00:12 Opening\n00:22.500 Fractional\n00:30\n01:00 Editing" };
+        var result = await Run(["metadata", input, "--artifacts", "Chapters"],
+            new CliApplication((_, _) => generator));
+
+        Assert.Equal(4, result.ExitCode);
+        var metadata = result.Json.GetProperty("result").GetProperty("metadata");
+        Assert.Empty(metadata.GetProperty("chapters").EnumerateArray());
+        var review = metadata.GetProperty("chapterReview");
+        Assert.Equal(new[] { "00:12", "00:22.500", "00:30", "01:00" }, review.GetProperty("draftChapters").EnumerateArray()
+            .Select(chapter => chapter.GetProperty("timestamp").GetString()));
+        Assert.Equal(new[] { "missing_zero_start", "invalid_timestamp", "invalid_title" },
+            review.GetProperty("findings").EnumerateArray().Select(finding => finding.GetProperty("code").GetString()));
     }
 
     [Theory]
@@ -867,10 +929,12 @@ public sealed class CliApplicationTests : IDisposable
         public string? Model { get; init; }
         public int TitleCalls { get; private set; }
         public int ChapterCalls { get; private set; }
+        public string? ChapterPromptTranscript { get; private set; }
         public List<DescriptionLength> DescriptionCalls { get; } = [];
         public string? SelectedTitle { get; private set; }
         public bool Disposed { get; private set; }
         public bool Fail { get; init; }
+        public string ChapterResponse { get; init; } = "00:00 Opening\n02:15 Recording\n10:40 Editing";
         public Func<Task<bool>>? Permission { get; init; }
 
         public async Task<List<string>> GenerateTitlesAsync(Transcript transcript, TitleStyle? style = null,
@@ -896,10 +960,8 @@ public sealed class CliApplicationTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             ChapterCalls++;
-            return Task.FromResult(new List<Chapter> {
-                new() { Timestamp = "00:00", Title = "Opening" },
-                new() { Timestamp = "02:15", Title = "Recording" },
-                new() { Timestamp = "10:40", Title = "Editing" } });
+            ChapterPromptTranscript = transcript.GetTextWithTimestamps();
+            return Task.FromResult(ChapterValidationService.ParseDraft(ChapterResponse));
         }
 
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
