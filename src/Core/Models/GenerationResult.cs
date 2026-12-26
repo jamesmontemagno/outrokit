@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PodcastMetadataGenerator.Core.Models;
 
 /// <summary>
@@ -31,6 +33,10 @@ public record Chapter
     public string? Summary { get; init; }
 }
 
+public sealed record ChapterFinding(string Code, string Message, int? ChapterNumber = null, string? Timestamp = null);
+
+public sealed record ChapterReview(IReadOnlyList<Chapter> DraftChapters, IReadOnlyList<ChapterFinding> Findings);
+
 /// <summary>
 /// Holds all generated metadata for an episode.
 /// </summary>
@@ -52,9 +58,15 @@ public class GenerationResult
     public Dictionary<DescriptionLength, string> Descriptions { get; set; } = [];
     
     /// <summary>
-    /// Generated YouTube chapters.
+    /// Validated YouTube chapters.
     /// </summary>
     public List<Chapter> Chapters { get; set; } = [];
+
+    /// <summary>
+    /// Rejected draft markers and findings, kept separate from publishing output.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChapterReview? ChapterReview { get; set; }
     
     /// <summary>
     /// Validated and formatted SRT content.

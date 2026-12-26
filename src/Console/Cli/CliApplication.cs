@@ -89,7 +89,7 @@ public sealed class CliApplication
             });
         }
 
-        var metadata = new Command("metadata", "Generate chosen metadata as JSON; media must be transcribed first.");
+        var metadata = new Command("metadata", "Generate metadata from a transcript as JSON. Exit 4 returns a draft if chapters need review.");
         var metadataInput = Input(metadata);
         var metadataOutput = Output(metadata, required: false);
         var artifacts = Choices("--artifacts", new[] { MetadataArtifact.Titles, MetadataArtifact.Descriptions });
@@ -196,11 +196,8 @@ public sealed class CliApplication
                 }
                 if (selected.Contains(MetadataArtifact.Chapters))
                 {
-                    result.Chapters = await generator.GenerateChaptersAsync(transcript, _ => { }, generationCancellation.Token);
-                    ValidateChapters(result.Chapters, transcript.DurationSeconds, settings.ChapterTitleMaxWords);
-                    var startTimes = transcript.Segments.Select(segment => segment.StartTimeYouTube).ToHashSet();
-                    if (result.Chapters.Skip(1).Any(chapter => !startTimes.Contains(chapter.Timestamp)))
-                        throw new InvalidOperationException("Copilot returned chapter starts that are not supported by transcript timecodes.");
+                    var draft = await generator.GenerateChaptersAsync(transcript, _ => { }, generationCancellation.Token);
+                    ChapterValidationService.Apply(result, draft, transcript, settings.ChapterTitleMaxWords);
                 }
                 if (gate.Pending is not null)
                     throw gate.Pending;
@@ -209,12 +206,17 @@ public sealed class CliApplication
             {
                 throw gate.Pending;
             }
+            token.ThrowIfCancellationRequested();
             var data = new { Input = input, Model = settings.Model, Metadata = result };
             string? saved = null;
             if (destination is not null)
                 saved = await WriteTextAsync(destination, JsonSerializer.Serialize(data, JsonOptions),
                     parse.GetValue(overwrite), [input], token);
-            return new(new { data.Input, data.Model, data.Metadata, SavedFiles = saved is null ? Array.Empty<string>() : [saved] });
+            var response = new { data.Input, data.Model, data.Metadata, SavedFiles = saved is null ? Array.Empty<string>() : [saved] };
+            return result.ChapterReview is { } review
+                ? new(response, 4, new("chapter_validation_failed",
+                    "Chapter findings require review. Draft chapters are not ready to publish.", review.Findings))
+                : new(response);
         });
 
         var transcribe = new Command("transcribe", "Transcribe audio or video locally to an SRT file; no Copilot needed.");
@@ -911,27 +913,8 @@ public sealed class CliApplication
 
     public static void ValidateChapters(IReadOnlyList<Chapter> chapters, double durationSeconds, int titleMaxWords)
     {
-        if (chapters.Count < 3)
-            throw new ArgumentException("YouTube chapters need at least three timestamped topic boundaries.");
-        var times = new List<double>();
-        foreach (var chapter in chapters)
-        {
-            var parts = chapter.Timestamp.Split(':');
-            if (parts.Length is not (2 or 3) || parts.Any(p => p.Length != 2 || p.Any(c => !char.IsAsciiDigit(c))) ||
-                int.Parse(parts[^1]) >= 60 || int.Parse(parts[^2]) >= 60)
-                throw new ArgumentException($"Invalid chapter timestamp: {chapter.Timestamp}");
-            var time = parts.Length == 3
-                ? int.Parse(parts[0]) * 3600 + int.Parse(parts[1]) * 60 + int.Parse(parts[2])
-                : int.Parse(parts[0]) * 60 + int.Parse(parts[1]);
-            if (time >= durationSeconds || (times.Count == 0 ? time != 0 : time - times[^1] < 10))
-                throw new ArgumentException($"Chapter timestamp is out of range or chapters are less than 10 seconds apart: {chapter.Timestamp}");
-            if (string.IsNullOrWhiteSpace(chapter.Title) ||
-                chapter.Title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length > titleMaxWords)
-                throw new ArgumentException("A chapter title is empty or exceeds the configured word limit.");
-            times.Add(time);
-        }
-        if (durationSeconds - times[^1] < 10)
-            throw new ArgumentException("The final chapter must last at least 10 seconds.");
+        if (ChapterValidationService.Validate(chapters, durationSeconds, titleMaxWords).FirstOrDefault() is { } finding)
+            throw new ArgumentException(finding.Timestamp is null ? finding.Message : $"{finding.Message} ({finding.Timestamp})");
     }
 
     private static CliOutcome Failure(Exception error) => error switch

@@ -342,11 +342,11 @@ public class AppWorkflow
                 choices.Add("🎬 Convert to SRT");
             }
             
-            if (_result.Titles.Count > 0 || _result.Descriptions.Count > 0 || _result.Chapters.Count > 0)
-            {
+            if (_result.Titles.Count > 0 || _result.Descriptions.Count > 0
+                || _result.Chapters.Count > 0 || _result.ChapterReview is not null)
                 choices.Add("👁️ View Results");
+            if (_result.Titles.Count > 0 || _result.Descriptions.Count > 0 || _result.Chapters.Count > 0)
                 choices.Add("📋 Copy to Clipboard");
-            }
 
             if (_result.Titles.Count > 0
                 || _result.Descriptions.Count > 0
@@ -1229,7 +1229,8 @@ public class AppWorkflow
             ConvertToSrt();
             
             AnsiConsole.WriteLine();
-            ConsoleUI.ShowSuccess("All metadata generated successfully!");
+            if (_result.Chapters.Count > 0)
+                ConsoleUI.ShowSuccess("All metadata generated successfully!");
             
             // Show summary
             var summaryTable = new Table()
@@ -1241,7 +1242,8 @@ public class AppWorkflow
             
             summaryTable.AddRow("Titles", $"[green]{_result.Titles.Count} generated[/]");
             summaryTable.AddRow("Descriptions", $"[green]{_result.Descriptions.Count} generated[/]");
-            summaryTable.AddRow("Chapters", $"[green]{_result.Chapters.Count} generated[/]");
+            summaryTable.AddRow("Chapters", _result.ChapterReview is not null ? "[yellow]Draft needs review[/]"
+                : _result.Chapters.Count > 0 ? $"[green]{_result.Chapters.Count} generated[/]" : "Not generated");
             summaryTable.AddRow("SRT", string.IsNullOrEmpty(_result.SrtContent) ? "[red]Not generated[/]" : "[green]Ready[/]");
             
             AnsiConsole.Write(summaryTable);
@@ -1354,9 +1356,7 @@ public class AppWorkflow
         {
             await EnsureGeneratorInitializedAsync();
             await GenerateChaptersInternalAsync();
-            
-            ConsoleUI.ShowChapters(_result.Chapters);
-            
+
             await OfferCopyAsync(CopyScope.Chapters);
         }
         catch (Exception ex)
@@ -1367,21 +1367,42 @@ public class AppWorkflow
     
     private async Task GenerateChaptersInternalAsync()
     {
-        _result.Chapters = await RunStreamingGenerationAsync(
-            "Chapters",
-            onChunk => _generator!.GenerateChaptersAsync(_transcript!, onChunk));
-        
-        ConsoleUI.ShowSuccess($"Generated {_result.Chapters.Count} chapters");
+        if (!_transcript!.HasTimestamps)
+        {
+            ConsoleUI.ShowWarning("Chapters require a transcript with real timestamps.");
+            return;
+        }
+
+        var draft = await RunStreamingGenerationAsync(
+            "Chapter draft", onChunk => _generator!.GenerateChaptersAsync(_transcript, onChunk), showFinalText: false);
+        ChapterValidationService.Apply(_result, draft, _transcript, _settings.ChapterTitleMaxWords);
+        if (_result.ChapterReview is { } review)
+            ShowChapterReview(review);
+        else
+        {
+            ConsoleUI.ShowSuccess($"Generated {_result.Chapters.Count} chapters");
+            ConsoleUI.ShowChapters(_result.Chapters);
+        }
+    }
+
+    private static void ShowChapterReview(ChapterReview review)
+    {
+        ConsoleUI.ShowWarning("Draft chapters need review and are excluded from publishing exports.");
+        foreach (var finding in review.Findings)
+            ConsoleUI.ShowWarning(finding.ChapterNumber is { } number
+                ? $"Chapter {number} ({finding.Timestamp}): {finding.Message}"
+                : finding.Message);
+        if (review.DraftChapters.Count > 0)
+            ConsoleUI.ShowChapters(review.DraftChapters, isDraft: true);
     }
     
     /// <summary>
-    /// Runs a generation while streaming the response into a live region, then replaces
-    /// that region with the final text written unwrapped so it can be selected and copied
-    /// from the terminal without hard line breaks.
+    /// Streams the response into a live region and optionally prints the final text unwrapped for copying.
     /// </summary>
     private async Task<T> RunStreamingGenerationAsync<T>(
         string label,
-        Func<Action<string>, Task<T>> generate)
+        Func<Action<string>, Task<T>> generate,
+        bool showFinalText = true)
     {
         var response = new StringBuilder();
         var header = $"Generating {label}";
@@ -1433,7 +1454,7 @@ public class AppWorkflow
                 finalText = response.ToString();
             }
             
-            if (!string.IsNullOrWhiteSpace(finalText))
+            if (showFinalText && !string.IsNullOrWhiteSpace(finalText))
             {
                 ConsoleUI.ShowCopyableBlock(label, finalText.Trim());
             }
@@ -1551,6 +1572,8 @@ public class AppWorkflow
                 choices.Add("📄 View Descriptions");
             if (_result.Chapters.Count > 0)
                 choices.Add("📑 View Chapters");
+            if (_result.ChapterReview is not null)
+                choices.Add("📑 Review Draft Chapters");
             if (!string.IsNullOrEmpty(_result.SrtContent))
                 choices.Add("🎬 View SRT Preview");
             
@@ -1571,6 +1594,11 @@ public class AppWorkflow
                     
                 case "📑 View Chapters":
                     ConsoleUI.ShowChapters(_result.Chapters);
+                    ConsoleUI.WaitForKey();
+                    break;
+
+                case "📑 Review Draft Chapters":
+                    ShowChapterReview(_result.ChapterReview!);
                     ConsoleUI.WaitForKey();
                     break;
                     

@@ -36,9 +36,11 @@ public record TranscriptSegment
     public string EndTimeSrt => FormatTimeForSrt(EndTimeMs);
     
     /// <summary>
-    /// Gets the start time formatted as HH:MM:SS for YouTube chapters.
+    /// Gets the start time truncated to whole seconds and formatted for YouTube chapters.
     /// </summary>
-    public string StartTimeYouTube => FormatTimeForYouTube(StartTimeMs);
+    public string StartTimeYouTube => ChapterTimestamp.Format(StartTimeSeconds);
+
+    internal long StartTimeSeconds => StartTimeMs / 1000;
     
     private static string FormatTimeForSrt(long totalMs)
     {
@@ -48,16 +50,5 @@ public record TranscriptSegment
         var milliseconds = totalMs % 1000;
         
         return $"{hours:D2}:{minutes:D2}:{seconds:D2},{milliseconds:D3}";
-    }
-    
-    private static string FormatTimeForYouTube(long totalMs)
-    {
-        var hours = totalMs / 3600000;
-        var minutes = (totalMs % 3600000) / 60000;
-        var seconds = (totalMs % 60000) / 1000;
-        
-        if (hours > 0)
-            return $"{hours:D2}:{minutes:D2}:{seconds:D2}";
-        return $"{minutes:D2}:{seconds:D2}";
     }
 }

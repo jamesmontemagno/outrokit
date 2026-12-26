@@ -799,7 +799,7 @@ public static class ConsoleUI
     /// <summary>
     /// Shows chapters in a formatted table.
     /// </summary>
-    public static void ShowChapters(List<Chapter> chapters)
+    public static void ShowChapters(IReadOnlyList<Chapter> chapters, bool isDraft = false)
     {
         if (chapters.Count == 0)
         {
@@ -809,8 +809,8 @@ public static class ConsoleUI
         
         var table = new Table()
             .RoundedBorder()
-            .BorderColor(Color.Green)
-            .Title("[bold]YouTube Chapters[/]")
+            .BorderColor(isDraft ? Color.Yellow : Color.Green)
+            .Title(isDraft ? "[bold]Draft Chapters — Not Ready to Publish[/]" : "[bold]YouTube Chapters[/]")
             .AddColumn("Timestamp", col => col.Centered())
             .AddColumn("Title");
         
@@ -821,6 +821,8 @@ public static class ConsoleUI
         
         AnsiConsole.Write(table);
         AnsiConsole.WriteLine();
+        if (isDraft)
+            return;
         
         // Also show copy-paste format
         AnsiConsole.MarkupLine("[dim]Copy-paste format for YouTube:[/]");

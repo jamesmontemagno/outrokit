@@ -23,6 +23,11 @@ exit code and `success` before using `result`. Ordinary failures return exit 1,
 input or argument errors 2, permission requests 3, quality findings 4, and
 cancellation or timeout 130. Help and version output are plain text.
 Do not claim completion from the presence of a JSON object alone.
+For metadata, exit 4 with `error.code = "chapter_validation_failed"` keeps
+the titles and descriptions available for review in `result.metadata` and
+in `--output`, if requested. `metadata.chapters` is empty; review
+`metadata.chapterReview.draftChapters` and `.findings`, but do not publish
+those markers or treat the combined kit as complete.
 
 ## Prepare the input
 
