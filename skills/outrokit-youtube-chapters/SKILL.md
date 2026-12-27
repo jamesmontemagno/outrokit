@@ -58,8 +58,8 @@ times and cue ends alone do not. These checks cannot prove that a start is a
 meaningful topic boundary; review the content too.
 
 Prefer major topic transitions over minor tangents. Chapter count settings are
-AI targets; do not add filler chapters to hit a target or confuse those targets
-with the publishing checks.
+AI targets with a floor of three; do not add filler chapters to hit a target or
+confuse those targets with the publishing checks.
 
 ## Format the reviewed publishing block
 

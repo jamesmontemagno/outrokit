@@ -108,6 +108,7 @@ public static class PromptTemplates
         AppSettings settings)
     {
         var targetChapters = settings.CalculateTargetChapters(durationSeconds / 60.0);
+        var (minChapters, maxChapters) = settings.GetChapterRange();
         var contextSection = BuildContextSection(settings);
         
         return $$"""
@@ -120,7 +121,7 @@ public static class PromptTemplates
             Think of chapters as major sections viewers would skip to, not every minor topic.
 
             Guidelines:
-            - Create approximately {{targetChapters}} chapters (minimum {{settings.MinChapters}}, maximum {{settings.MaxChapters}})
+            - Create approximately {{targetChapters}} chapters (minimum {{minChapters}}, maximum {{maxChapters}})
             - Only mark MAJOR topic transitions - ignore minor shifts
             - Each chapter should represent 5-10+ minutes of distinct content
             - First chapter MUST start at 00:00 (Introduction/Opening)

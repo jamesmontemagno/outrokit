@@ -4,12 +4,12 @@
   "title": "OutroKit",
   "description": "Transcribe episodes, write metadata and chapters, and prepare captions and audio.",
   "websiteUrl": "https://outrokit.com/agents.html",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "packages": [
     {
       "registryType": "nuget",
       "identifier": "OutroKit",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "transport": {
         "type": "stdio"
       },

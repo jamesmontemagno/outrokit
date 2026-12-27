@@ -1,4 +1,5 @@
 using PodcastMetadataGenerator.Core.Models;
+using PodcastMetadataGenerator.Core.Prompts;
 using PodcastMetadataGenerator.Core.Services;
 using System.Text.Json;
 
@@ -57,6 +58,21 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Equal(CaptionPosition.Bottom, loaded.CaptionPosition);
         Assert.Equal(CaptionAppearance.ClassicOutline, loaded.CaptionAppearance);
         Assert.Equal(7, loaded.TitleCount);
+    }
+
+    [Theory]
+    [InlineData(2, 2, 3)]
+    [InlineData(2, 12, 12)]
+    public async Task Legacy_chapter_ranges_match_the_publishing_minimum(int min, int max, int expectedMax)
+    {
+        await File.WriteAllTextAsync(_path, $$"""{ "MinChapters": {{min}}, "MaxChapters": {{max}} }""");
+
+        var settings = await new SettingsService(_path).LoadAsync();
+        Assert.Equal((3, expectedMax), (settings.MinChapters, settings.MaxChapters));
+
+        var rawSettings = new AppSettings { MinChapters = min, MaxChapters = max };
+        var prompt = PromptTemplates.GetChapterUserPrompt("[00:00] Opening", 120, rawSettings);
+        Assert.Contains($"approximately 3 chapters (minimum 3, maximum {expectedMax})", prompt);
     }
 
     [Theory]

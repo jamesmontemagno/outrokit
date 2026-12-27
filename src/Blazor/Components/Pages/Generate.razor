@@ -281,6 +281,36 @@ else if (_result == null || _isGenerating)
             </div>
         </div>
         <div class="card-body">
+            @if (_result.ChapterReview is { } review)
+            {
+                <div class="alert alert-warning" role="alert">
+                    <strong>Draft chapters need review and are excluded from export.</strong>
+                    <ul class="mb-0">
+                        @foreach (var finding in review.Findings)
+                        {
+                            <li>
+                                @if (finding.ChapterNumber is { } number)
+                                {
+                                    <span>Chapter @number (@finding.Timestamp): </span>
+                                }
+                                @finding.Message
+                            </li>
+                        }
+                    </ul>
+                    @if (review.DraftChapters.Count > 0)
+                    {
+                        <details class="mt-2">
+                            <summary>View draft markers</summary>
+                            <ol class="mb-0">
+                                @foreach (var chapter in review.DraftChapters)
+                                {
+                                    <li><code>@chapter.Timestamp</code> @chapter.Title</li>
+                                }
+                            </ol>
+                        </details>
+                    }
+                </div>
+            }
             <ul class="nav nav-tabs" id="resultTabs" role="tablist">
                 @if (_result.Titles.Count > 0)
                 {
@@ -458,7 +488,7 @@ else if (_result == null || _isGenerating)
                 @if (string.IsNullOrEmpty(_activeResultTab) || 
                      (_activeResultTab == "titles" && _result.Titles.Count == 0) ||
                      (_activeResultTab == "descriptions" && _result.Descriptions.Count == 0) ||
-                     (_activeResultTab == "chapters" && _result.Chapters.Count == 0))
+                     (_activeResultTab == "chapters" && _result.Chapters.Count == 0 && _result.ChapterReview is null))
                 {
                     <div class="text-center text-muted py-4">
                         <i class="bi bi-hourglass-split fs-1"></i>
@@ -755,10 +785,10 @@ else if (_result == null || _isGenerating)
         {
             var token = _cancellationTokenSource.Token;
             
-            // Apply episode context
-            Settings.EpisodeContext = _episodeContext;
+            var runSettings = SettingsService.CreatePersistedCopy(Settings);
+            runSettings.EpisodeContext = _episodeContext;
             
-            await using var generator = new MetadataGenerator(Settings, RequestPermissionAsync);
+            await using var generator = new MetadataGenerator(runSettings, RequestPermissionAsync);
             
             var stepIndex = 0;
             
@@ -864,10 +894,7 @@ else if (_result == null || _isGenerating)
                 AppendToStream("📑 GENERATING CHAPTERS\n");
                 AppendToStream("═══════════════════════════════════════\n\n");
                 
-                _result.Chapters = await generator.GenerateChaptersAsync(
-                    _transcript,
-                    chunk => AppendToStream(chunk),
-                    token);
+                await GenerateValidatedChaptersAsync(generator, _transcript, _result, runSettings.ChapterTitleMaxWords, token);
                     
                 CompleteStep(stepIndex);
                 await InvokeAsync(StateHasChanged);
@@ -897,6 +924,21 @@ else if (_result == null || _isGenerating)
     {
         _streamingText += text;
         InvokeAsync(StateHasChanged);
+    }
+
+    private async Task GenerateValidatedChaptersAsync(
+        IMetadataGenerator generator, Transcript transcript, GenerationResult result, int titleMaxWords, CancellationToken token)
+    {
+        var draft = await generator.GenerateChaptersAsync(transcript, AppendToStream, token);
+        token.ThrowIfCancellationRequested();
+        ChapterValidationService.Apply(result, draft, transcript, titleMaxWords);
+        if (result.ChapterReview is not null && _activeResultTab == "chapters")
+        {
+            if (result.Titles.Count > 0)
+                SetActiveTitlesTab();
+            else if (result.Descriptions.Count > 0)
+                SetActiveDescriptionsTab();
+        }
     }
     
     private void CancelGeneration()
@@ -997,7 +1039,7 @@ else if (_result == null || _isGenerating)
     
     private async Task CopyChapters()
     {
-        if (_result?.Chapters == null) return;
+        if (_result is null || _result.Chapters.Count == 0) return;
         var text = SrtConverter.FormatChaptersForYouTube(_result.Chapters);
         await CopyToClipboard(text);
     }
@@ -1171,9 +1213,10 @@ else if (_result == null || _isGenerating)
         {
             var token = _cancellationTokenSource.Token;
             
-            Settings.EpisodeContext = _episodeContext;
+            var runSettings = SettingsService.CreatePersistedCopy(Settings);
+            runSettings.EpisodeContext = _episodeContext;
             
-            await using var generator = new MetadataGenerator(Settings, RequestPermissionAsync);
+            await using var generator = new MetadataGenerator(runSettings, RequestPermissionAsync);
             
             var stepIndex = 0;
             
@@ -1283,12 +1326,10 @@ else if (_result == null || _isGenerating)
                 AppendToStream("📑 GENERATING CHAPTERS\n");
                 AppendToStream("═══════════════════════════════════════\n\n");
                 
-                _result.Chapters = await generator.GenerateChaptersAsync(
-                    _transcript,
-                    chunk => AppendToStream(chunk),
-                    token);
-                    
-                _exportChapters = true;
+                await GenerateValidatedChaptersAsync(generator, _transcript, _result, runSettings.ChapterTitleMaxWords, token);
+
+                if (_result.Chapters.Count > 0)
+                    _exportChapters = true;
                 CompleteStep(stepIndex);
                 await InvokeAsync(StateHasChanged);
             }

@@ -24,7 +24,7 @@ public static class WhatsNew
 {
     public static IReadOnlyList<WhatsNewRelease> Releases { get; } =
     [
-        new(Version: null,
+        new(Version: "2.1.1",
         [
             new("📑", "Keep metadata when chapters need review",
                 "Equivalent chapter timestamps now match the transcript. If any markers fail checks, review the draft under View Results or in the metadata command's JSON; unverified chapters stay out of publishing output."),

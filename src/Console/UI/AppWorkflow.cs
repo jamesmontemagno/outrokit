@@ -2139,9 +2139,9 @@ public class AppWorkflow
                     _settings.MinChapters = AnsiConsole.Prompt(
                         new TextPrompt<int>("Minimum number of chapters:")
                             .DefaultValue(_settings.MinChapters)
-                            .Validate(n => n is >= 1 and <= 10 
+                            .Validate(n => n is >= AppSettings.MinimumPublishableChapters and <= 10
                                 ? ValidationResult.Success() 
-                                : ValidationResult.Error("Must be between 1 and 10")));
+                                : ValidationResult.Error($"Must be between {AppSettings.MinimumPublishableChapters} and 10")));
                     
                     _settings.MaxChapters = AnsiConsole.Prompt(
                         new TextPrompt<int>("Maximum number of chapters:")

@@ -169,6 +169,7 @@ public class SettingsService
             settings.CaptionAppearance = CaptionStyles.DefaultAppearance;
         }
 
+        (settings.MinChapters, settings.MaxChapters) = settings.GetChapterRange();
         return settings;
     }
 }

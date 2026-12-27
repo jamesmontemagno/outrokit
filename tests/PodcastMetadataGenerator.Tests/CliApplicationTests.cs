@@ -768,6 +768,31 @@ public sealed class CliApplicationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("-00:30")]
+    [InlineData("+00:30")]
+    [InlineData("\u221200:30")]
+    [InlineData("--00:30")]
+    public async Task Signed_marker_cannot_disappear_from_otherwise_valid_chapters(string timestamp)
+    {
+        var input = Write("episode.srt",
+            "1\n00:00:00,000 --> 00:02:15,000\nOpening\n\n" +
+            "2\n00:02:15,000 --> 00:10:40,000\nRecording\n\n" +
+            "3\n00:10:40,000 --> 00:18:00,000\nEditing\n");
+        var generator = new FakeGenerator { ChapterResponse = $"00:00 Opening\n{timestamp} Invalid\n02:15 Recording\n10:40 Editing" };
+        var result = await Run(["metadata", input, "--artifacts", "Chapters"],
+            new CliApplication((_, _) => generator));
+
+        Assert.Equal(4, result.ExitCode);
+        var metadata = result.Json.GetProperty("result").GetProperty("metadata");
+        Assert.Empty(metadata.GetProperty("chapters").EnumerateArray());
+        var review = metadata.GetProperty("chapterReview");
+        Assert.Equal(timestamp, review.GetProperty("draftChapters")[1].GetProperty("timestamp").GetString());
+        var finding = Assert.Single(review.GetProperty("findings").EnumerateArray());
+        Assert.Equal("invalid_timestamp", finding.GetProperty("code").GetString());
+        Assert.Equal(timestamp, finding.GetProperty("timestamp").GetString());
+    }
+
+    [Theory]
     [InlineData("17:55", 1080)]
     [InlineData("18:01", 1080)]
     [InlineData("02:15", 1080)]

@@ -13,7 +13,7 @@
     <ToolCommandName>outrokit</ToolCommandName>
     <PackageId>OutroKit</PackageId>
     <Title>OutroKit</Title>
-    <PackageVersion>2.1.0</PackageVersion>
+    <PackageVersion>2.1.1</PackageVersion>
     <Version>$(PackageVersion)</Version>
     <PackageType>DotnetTool;McpServer</PackageType>
     <Authors>James Montemagno</Authors>
