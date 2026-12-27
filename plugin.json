@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "outrokit",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Use OutroKit to transcribe recordings, generate episode metadata and chapters, prepare captions, and edit video audio.",
   "author": {
     "name": "James Montemagno",
