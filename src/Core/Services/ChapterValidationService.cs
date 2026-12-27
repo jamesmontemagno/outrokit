@@ -34,7 +34,7 @@ public static partial class ChapterValidationService
         IReadOnlySet<long>? cueStarts = null)
     {
         var findings = new List<ChapterFinding>();
-        if (chapters.Count < 3)
+        if (chapters.Count < AppSettings.MinimumPublishableChapters)
             findings.Add(new("too_few_chapters", "YouTube chapters need at least three timestamped topic boundaries."));
 
         long? previous = null;

@@ -785,10 +785,10 @@ else if (_result == null || _isGenerating)
         {
             var token = _cancellationTokenSource.Token;
             
-            // Apply episode context
-            Settings.EpisodeContext = _episodeContext;
+            var runSettings = SettingsService.CreatePersistedCopy(Settings);
+            runSettings.EpisodeContext = _episodeContext;
             
-            await using var generator = new MetadataGenerator(Settings, RequestPermissionAsync);
+            await using var generator = new MetadataGenerator(runSettings, RequestPermissionAsync);
             
             var stepIndex = 0;
             
@@ -894,7 +894,7 @@ else if (_result == null || _isGenerating)
                 AppendToStream("📑 GENERATING CHAPTERS\n");
                 AppendToStream("═══════════════════════════════════════\n\n");
                 
-                await GenerateValidatedChaptersAsync(generator, _transcript, _result, token);
+                await GenerateValidatedChaptersAsync(generator, _transcript, _result, runSettings.ChapterTitleMaxWords, token);
                     
                 CompleteStep(stepIndex);
                 await InvokeAsync(StateHasChanged);
@@ -927,11 +927,11 @@ else if (_result == null || _isGenerating)
     }
 
     private async Task GenerateValidatedChaptersAsync(
-        IMetadataGenerator generator, Transcript transcript, GenerationResult result, CancellationToken token)
+        IMetadataGenerator generator, Transcript transcript, GenerationResult result, int titleMaxWords, CancellationToken token)
     {
         var draft = await generator.GenerateChaptersAsync(transcript, AppendToStream, token);
         token.ThrowIfCancellationRequested();
-        ChapterValidationService.Apply(result, draft, transcript, Settings.ChapterTitleMaxWords);
+        ChapterValidationService.Apply(result, draft, transcript, titleMaxWords);
         _exportChapters = result.Chapters.Count > 0;
     }
     
@@ -1207,9 +1207,10 @@ else if (_result == null || _isGenerating)
         {
             var token = _cancellationTokenSource.Token;
             
-            Settings.EpisodeContext = _episodeContext;
+            var runSettings = SettingsService.CreatePersistedCopy(Settings);
+            runSettings.EpisodeContext = _episodeContext;
             
-            await using var generator = new MetadataGenerator(Settings, RequestPermissionAsync);
+            await using var generator = new MetadataGenerator(runSettings, RequestPermissionAsync);
             
             var stepIndex = 0;
             
@@ -1319,7 +1320,7 @@ else if (_result == null || _isGenerating)
                 AppendToStream("📑 GENERATING CHAPTERS\n");
                 AppendToStream("═══════════════════════════════════════\n\n");
                 
-                await GenerateValidatedChaptersAsync(generator, _transcript, _result, token);
+                await GenerateValidatedChaptersAsync(generator, _transcript, _result, runSettings.ChapterTitleMaxWords, token);
 
                 CompleteStep(stepIndex);
                 await InvokeAsync(StateHasChanged);

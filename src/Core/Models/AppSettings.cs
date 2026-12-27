@@ -228,10 +228,12 @@ public class AppSettings
     
     #region Chapter Settings
     
+    public const int MinimumPublishableChapters = 3;
+
     /// <summary>
     /// Minimum number of chapters to generate.
     /// </summary>
-    public int MinChapters { get; set; } = 3;
+    public int MinChapters { get; set; } = MinimumPublishableChapters;
     
     /// <summary>
     /// Maximum number of chapters to generate.
@@ -294,6 +296,13 @@ public class AppSettings
     public int CalculateTargetChapters(double durationMinutes)
     {
         var target = (int)(durationMinutes / 30.0 * ChaptersPer30Min);
-        return Math.Max(MinChapters, Math.Min(MaxChapters, target));
+        var (min, max) = GetChapterRange();
+        return Math.Clamp(target, min, max);
+    }
+
+    public (int Min, int Max) GetChapterRange()
+    {
+        var minimum = Math.Max(MinimumPublishableChapters, MinChapters);
+        return (minimum, Math.Max(minimum, MaxChapters));
     }
 }

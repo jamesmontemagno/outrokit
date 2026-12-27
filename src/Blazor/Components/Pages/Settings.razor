@@ -122,11 +122,11 @@
             <div class="card-body">
                 <div class="mb-3">
                     <label class="form-label">Minimum Chapters</label>
-                    <input type="number" class="form-control" @bind="AppSettings.MinChapters" min="1" max="10" />
+                    <input type="number" class="form-control" @bind="AppSettings.MinChapters" min="@MinimumChapters" max="10" />
                 </div>
                 <div class="mb-3">
                     <label class="form-label">Maximum Chapters</label>
-                    <input type="number" class="form-control" @bind="AppSettings.MaxChapters" min="5" max="30" />
+                    <input type="number" class="form-control" @bind="AppSettings.MaxChapters" min="@AppSettings.GetChapterRange().Min" max="30" />
                 </div>
                 <div class="mb-3">
                     <label class="form-label">Chapters per 30 Minutes</label>
@@ -217,8 +217,11 @@
         }
     }
     
+    private const int MinimumChapters = PodcastMetadataGenerator.Core.Models.AppSettings.MinimumPublishableChapters;
+
     private async Task SaveSettings()
     {
+        (AppSettings.MinChapters, AppSettings.MaxChapters) = AppSettings.GetChapterRange();
         await SettingsService.SaveAsync(AppSettings);
         _showSaved = true;
         await Task.Delay(3000);
