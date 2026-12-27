@@ -488,7 +488,7 @@ else if (_result == null || _isGenerating)
                 @if (string.IsNullOrEmpty(_activeResultTab) || 
                      (_activeResultTab == "titles" && _result.Titles.Count == 0) ||
                      (_activeResultTab == "descriptions" && _result.Descriptions.Count == 0) ||
-                     (_activeResultTab == "chapters" && _result.Chapters.Count == 0))
+                     (_activeResultTab == "chapters" && _result.Chapters.Count == 0 && _result.ChapterReview is null))
                 {
                     <div class="text-center text-muted py-4">
                         <i class="bi bi-hourglass-split fs-1"></i>
@@ -932,7 +932,13 @@ else if (_result == null || _isGenerating)
         var draft = await generator.GenerateChaptersAsync(transcript, AppendToStream, token);
         token.ThrowIfCancellationRequested();
         ChapterValidationService.Apply(result, draft, transcript, titleMaxWords);
-        _exportChapters = result.Chapters.Count > 0;
+        if (result.ChapterReview is not null && _activeResultTab == "chapters")
+        {
+            if (result.Titles.Count > 0)
+                SetActiveTitlesTab();
+            else if (result.Descriptions.Count > 0)
+                SetActiveDescriptionsTab();
+        }
     }
     
     private void CancelGeneration()
@@ -1322,6 +1328,8 @@ else if (_result == null || _isGenerating)
                 
                 await GenerateValidatedChaptersAsync(generator, _transcript, _result, runSettings.ChapterTitleMaxWords, token);
 
+                if (_result.Chapters.Count > 0)
+                    _exportChapters = true;
                 CompleteStep(stepIndex);
                 await InvokeAsync(StateHasChanged);
             }

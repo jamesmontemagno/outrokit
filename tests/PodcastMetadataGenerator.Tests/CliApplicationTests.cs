@@ -771,6 +771,7 @@ public sealed class CliApplicationTests : IDisposable
     [InlineData("-00:30")]
     [InlineData("+00:30")]
     [InlineData("\u221200:30")]
+    [InlineData("--00:30")]
     public async Task Signed_marker_cannot_disappear_from_otherwise_valid_chapters(string timestamp)
     {
         var input = Write("episode.srt",

@@ -5,7 +5,7 @@ namespace PodcastMetadataGenerator.Core.Services;
 
 public static partial class ChapterValidationService
 {
-    [GeneratedRegex(@"^[ \t]*(?<timestamp>[-+\u2212]?[0-9]+:[^ \t\r\n]*)(?:[ \t]+(?<title>[^\r\n]*))?\r?$", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*(?<timestamp>[-+\u2212]*[0-9]+:[^ \t\r\n]*)(?:[ \t]+(?<title>[^\r\n]*))?\r?$", RegexOptions.Multiline)]
     private static partial Regex ChapterLineRegex();
 
     internal static List<Chapter> ParseDraft(string response) =>
